@@ -1,0 +1,88 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      server:
+        description: Full commit SHA of the verified Soulshale dev release candidate
+        type: string
+        required: true
+      publish:
+        description: Sign and publish for this server version
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.server }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: hthoene/soulshale/.github/workflows/plugin-build.yml@b25f5fda9c1d49e7cce73309343c6e25037e9431
+    with:
+      server: ${{ inputs.server }}
+      publish: ${{ inputs.publish }}
+
+  publish:
+    needs: build
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: first-party-plugins
+          path: dist
+      - name: Check release and package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVER: ${{ inputs.server }}
+        run: |
+          [[ -n "$TAG" ]]
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::Release $TAG already exists"
+            exit 1
+          fi
+          ref=$(git ls-remote "https://github.com/$GH_REPO.git" "refs/tags/$TAG")
+          [[ -z "$ref" || "${ref%%[[:space:]]*}" == "$GITHUB_SHA" ]]
+          cd dist
+          file="soulshale-${TAG#v}"
+          file="${file/+mc/-mc}-${GH_REPO##*-}.soul"
+          test -s "$file"
+          unzip -p "$file" SERVER-COMMIT | cmp - <(echo "$SERVER")
+          sha256sum "$file" > SHA256SUMS
+          echo "PACKAGE=$file" >> "$GITHUB_ENV"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/${{ env.PACKAGE }}
+            dist/SHA256SUMS
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign checksums
+        run: |
+          for wait in 15 45 120 0; do
+            cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS && exit 0
+            [[ "$wait" == 0 ]] || sleep "$wait"
+          done
+          exit 1
+      - name: Create the plugin release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          SERVER: ${{ inputs.server }}
+        run: |
+          flags=()
+          [[ "$PRERELEASE" == true ]] && flags+=(--prerelease) || flags+=(--latest)
+          gh release create "$TAG" --target "$GITHUB_SHA" "${flags[@]}" \
+            --title "${GH_REPO##*/} for Soulshale $TAG" \
+            --notes "Place \`$PACKAGE\` in \`plugins/\`. [Server sources](https://github.com/hthoene/soulshale/commit/$SERVER)." \
+            "dist/$PACKAGE" dist/SHA256SUMS dist/SHA256SUMS.sigstore.json
