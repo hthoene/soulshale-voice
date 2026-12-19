@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   build:
-    uses: hthoene/soulshale/.github/workflows/plugin-build.yml@b25f5fda9c1d49e7cce73309343c6e25037e9431
+    uses: hthoene/soulshale/.github/workflows/plugin-build.yml@8b82263370d4a8bcd5a3a969c602d8fef4e40c89
     with:
       server: ${{ inputs.server }}
       publish: ${{ inputs.publish }}
