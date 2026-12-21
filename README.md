@@ -6,13 +6,14 @@
 
 <p align="center">
   <b>Proximity voice chat for Soulshale.</b><br>
-  A native Soulshale plugin for players with the Simple Voice Chat mod (2.6).
+  A native Soulshale plugin for players with the Simple Voice Chat (2.6) or Plasmo Voice (2.x) mod.
 </p>
 
 <p align="center">
   <a href="https://github.com/hthoene/soulshale-voice/actions/workflows/check.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/hthoene/soulshale-voice/check.yml?branch=main&label=check&logo=github" alt="Check status on main"></a>
   <a href="https://github.com/hthoene/soulshale-voice/releases"><img src="https://img.shields.io/github/v/release/hthoene/soulshale-voice?include_prereleases&sort=semver&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Simple%20Voice%20Chat-2.6-62b47a" alt="Simple Voice Chat 2.6">
+  <img src="https://img.shields.io/badge/Plasmo%20Voice-2.x-62b47a" alt="Plasmo Voice 2.x">
   <img src="https://img.shields.io/badge/plugin%20API-1.0-dea584" alt="Plugin API 1.0">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/hthoene/soulshale-voice?color=blue" alt="License: Apache 2.0"></a>
 </p>
@@ -33,19 +34,22 @@
 </p>
 
 Players with the [Simple Voice Chat](https://modrinth.com/plugin/simple-voice-chat) mod (2.6
-versions, Fabric, NeoForge, Forge or Quilt) hear the players around them, quieter with distance,
-and can talk in groups. Players without the mod play as usual. A server without this plugin has
+versions, Fabric, NeoForge, Forge or Quilt) or the [Plasmo Voice](https://modrinth.com/plugin/plasmo-voice)
+mod (2.x versions) hear the players around them, quieter with distance, whichever of the two mods
+they use. Simple Voice Chat players can also talk in groups. Players without a mod play as usual. A server without this plugin has
 no voice chat and spends nothing on it.
 
 ## Features
 
 - **Proximity voice.** Players of the same world are heard within `max-distance` blocks,
   whispering players within `whisper-distance`. Other worlds and dimensions are never heard.
-- **Groups.** Normal, open and isolated groups, optionally with a password.
+- **Groups.** Normal, open and isolated groups, optionally with a password (Simple Voice Chat).
+- **Both mods together.** Simple Voice Chat and Plasmo Voice players use the same UDP port and
+  hear each other; the voice is passed on as it is, never re-encoded.
 - **Light.** One thread relays all voice packets without decoding them; each sound is written once
   and only encrypted per listener.
 - **Secure.** Every player gets a random key over the game connection; voice packets are encrypted
-  and authenticated with it (AES-GCM), and a player's voice is only accepted from the address that
+  with it (AES-GCM for Simple Voice Chat, AES-CBC as Plasmo Voice expects), and a player's voice is only accepted from the address that
   proved the key. At most 120 voice packets per second per player.
 - **Works behind proxies and NAT** with `host` (the address clients send their voice to).
 - **Events for other plugins:** voice connected, disconnected and speaking (cancel to mute).
@@ -60,7 +64,7 @@ no voice chat and spends nothing on it.
    Releases start with Beta.35; through Beta.34 the package is in the
    [server release](https://github.com/hthoene/soulshale/releases).
 2. Put it into the server's `plugins/` folder and restart the server. The log says
-   `Voice chat (Simple Voice Chat 2.6 clients) on UDP ...`.
+   `Voice chat (Simple Voice Chat 2.6 and Plasmo Voice 2.x clients) on UDP ...`.
 3. Open UDP port **24454** (the default) in the firewall or router, next to the game's TCP port.
    In Docker publish it as UDP: `-p 24454:24454/udp`.
 
@@ -99,12 +103,25 @@ start. Changes take effect after a restart. An environment variable `SOULSHALE_V
 | `keep-alive` | `1000` | Milliseconds between keep-alives (1000 to 10000). |
 | `allow-recording` | `true` | Clients may record the voice chat. |
 | `spectator-interaction` | `false` | Spectators are heard by the players around them. |
+| `plasmo` | `true` | Players with the Plasmo Voice mod may join the voice chat too. |
 
 Proxies, the tunnel, NAT and everything else:
 [voice chat guide](https://github.com/hthoene/soulshale/blob/dev/docs/voice.md).
 
-The Simple Voice Chat plugin of the Open Bukkit Layer serves the same mod: use either it or this
-plugin, never both.
+The Simple Voice Chat and Plasmo Voice plugins of the Open Bukkit Layer serve the same mods: use
+either them or this plugin, never both.
+
+### Plasmo Voice
+
+Plasmo Voice 2.x clients (protocol `plasmo:voice/v2`, tested with 2.2.1) connect to the same UDP
+port. Their range is the proximity activation with the distances `whisper-distance` and
+`max-distance`; a smaller distance chosen in the mod counts as whispering. Not bridged:
+
+- Simple Voice Chat groups: Plasmo Voice players hear and are heard only by players outside a
+  group or in open groups.
+- Plasmo Voice addons (groups, broadcast, ...), stereo and server-side mutes of the Plasmo Voice
+  plugin.
+- Plasmo Voice's proxy plugin: behind a proxy, run this plugin on the game servers.
 
 ## Commands
 

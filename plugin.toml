@@ -8,4 +8,4 @@ threading = "concurrent"
 # Nothing to do while nobody is online: the server may sleep with it (performance.sleep).
 sleep-safe = true
 uses = ["network"]
-description = "Proximity voice chat for players with the Simple Voice Chat mod (2.6)."
+description = "Proximity voice chat for players with the Simple Voice Chat (2.6) or Plasmo Voice (2.x) mod."

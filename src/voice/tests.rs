@@ -17,7 +17,7 @@ const SECRET: [u8; 16] = [
     3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87, 94, 101, 108,
 ];
 
-fn hex(s: &str) -> Vec<u8> {
+pub(super) fn hex(s: &str) -> Vec<u8> {
     (0..s.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
@@ -286,9 +286,9 @@ fn print_for_harness() {
 }
 
 /// A game player for the routing test.
-struct FakeLink {
-    body: Mutex<Option<VoiceBody>>,
-    sent: Mutex<Vec<(&'static str, Vec<u8>)>>,
+pub(super) struct FakeLink {
+    pub(super) body: Mutex<Option<VoiceBody>>,
+    pub(super) sent: Mutex<Vec<(&'static str, Vec<u8>)>>,
 }
 
 impl VoiceLink for FakeLink {
@@ -301,7 +301,7 @@ impl VoiceLink for FakeLink {
     fn message(&self, _text: &str) {}
 }
 
-fn link(world: u64, x: f64) -> Arc<FakeLink> {
+pub(super) fn link(world: u64, x: f64) -> Arc<FakeLink> {
     Arc::new(FakeLink {
         body: Mutex::new(Some(VoiceBody {
             world,
@@ -313,16 +313,16 @@ fn link(world: u64, x: f64) -> Arc<FakeLink> {
 }
 
 /// A client with the mod: its socket and secret.
-struct Client {
+pub(super) struct Client {
     uuid: u128,
-    socket: UdpSocket,
+    pub(super) socket: UdpSocket,
     key: Key,
     secret: [u8; 16],
     n: u8,
 }
 
 impl Client {
-    fn send(&mut self, plain: &[u8], to: std::net::SocketAddr) {
+    pub(super) fn send(&mut self, plain: &[u8], to: std::net::SocketAddr) {
         self.n += 1;
         let mut nonce = [0u8; wire::IV_LEN];
         nonce[wire::IV_LEN - 1] = self.n;
@@ -335,7 +335,7 @@ impl Client {
     }
 
     /// The next packet id the server sent, `None` after a short wait.
-    fn receive(&self) -> Option<Vec<u8>> {
+    pub(super) fn receive(&self) -> Option<Vec<u8>> {
         let mut buf = [0u8; 2048];
         let (n, _) = self.socket.recv_from(&mut buf).ok()?;
         let d = &mut buf[..n];
@@ -347,14 +347,14 @@ impl Client {
     }
 
     /// The packets until none comes for a while, keep-alives left out.
-    fn drain(&self) -> Vec<Vec<u8>> {
+    pub(super) fn drain(&self) -> Vec<Vec<u8>> {
         std::iter::from_fn(|| self.receive())
             .filter(|p| p[0] != wire::udp::KEEP_ALIVE)
             .collect()
     }
 }
 
-fn connect(voice: &Voice, uuid: u128, link: &Arc<FakeLink>) -> Client {
+pub(super) fn connect(voice: &Voice, uuid: u128, link: &Arc<FakeLink>) -> Client {
     voice.message(uuid, channel::REQUEST_SECRET, &20i32.to_be_bytes());
     let deadline = Instant::now() + Duration::from_secs(5);
     let secret = loop {
@@ -389,7 +389,7 @@ fn connect(voice: &Voice, uuid: u128, link: &Arc<FakeLink>) -> Client {
 
 /// The last message the voice thread sent to `link` on `channel`, waiting up to five seconds
 /// for it: the voice thread handles plugin messages asynchronously.
-fn sent_on(link: &FakeLink, channel: &str) -> Vec<u8> {
+pub(super) fn sent_on(link: &FakeLink, channel: &str) -> Vec<u8> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let sent = link.sent.lock().unwrap().clone();
@@ -417,6 +417,8 @@ fn relays_voices_in_range_only() {
             keep_alive_ms: 1000,
             allow_recording: true,
             spectator_interaction: false,
+            plasmo: false,
+            plasmo_server_id: 0,
         },
         Arc::new(NoHooks),
     )
@@ -527,6 +529,8 @@ fn ten_talking() {
             keep_alive_ms: 1000,
             allow_recording: true,
             spectator_interaction: false,
+            plasmo: false,
+            plasmo_server_id: 0,
         },
         Arc::new(NoHooks),
     )
