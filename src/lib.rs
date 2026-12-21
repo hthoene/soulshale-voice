@@ -1,5 +1,5 @@
 //! The voice chat plugin: proximity voice chat for players with the Simple Voice Chat mod (2.6
-//! versions), reimplemented. The server never decodes audio: one thread owns the UDP socket and
+//! versions) or the Plasmo Voice mod (2.x versions), reimplemented; both hear each other. The server never decodes audio: one thread owns the UDP socket and
 //! relays each player's voice to the players who hear it ([`voice`]).
 //!
 //! The plugin only reads the server (the players' positions, `soulshale.toml` rules) and sends
@@ -70,10 +70,15 @@ impl VoicePlugin {
             }
             Some(Ok(start)) => {
                 let bind = start.settings.bind;
+                let mods = if start.settings.plasmo {
+                    "Simple Voice Chat 2.6 and Plasmo Voice 2.x clients"
+                } else {
+                    "Simple Voice Chat 2.6 clients"
+                };
                 match Voice::start(start.settings, std::sync::Arc::new(link::Hooks)) {
                     Ok(voice) => {
                         soulshale_plugin::info!(
-                            "Voice chat (Simple Voice Chat 2.6 clients) on UDP {}:{}",
+                            "Voice chat ({mods}) on UDP {}:{}",
                             bind.ip(),
                             voice.port()
                         );
@@ -117,12 +122,17 @@ fn show_status(this: &VoicePlugin, inv: &soulshale_plugin::Invocation<'_>) -> Re
 impl ConcurrentPlugin for VoicePlugin {
     fn load(load: &mut Load<Self, Concurrent>) -> Result<Self> {
         let config = load.config(include_str!("../config.toml"))?;
-        let server_dir = soulshale_plugin::data_dir()
-            .ok()
+        let data_dir = soulshale_plugin::data_dir().ok();
+        let server_dir = data_dir
+            .as_deref()
             .and_then(|d| d.parent()?.parent().map(std::path::Path::to_path_buf));
-        let start = settings::resolve(config, server_dir.as_deref());
+        let start = settings::resolve(config, server_dir.as_deref(), data_dir.as_deref());
         for channel in wire::channel::SERVERBOUND {
             load.channel(channel)?;
+        }
+        if start.as_ref().is_ok_and(|s| s.settings.plasmo) {
+            load.channel(voice::plasmo::wire::CHANNEL)?;
+            load.channel(voice::REGISTER)?;
         }
         load.on::<event::PlayerJoin>().handle(|this, _ctx, e| {
             this.join(e.player(), e.name().to_owned());

@@ -55,7 +55,11 @@ fn running(s: &VoiceStatus) -> Vec<String> {
         ),
     ];
     if with_mod == 0 {
-        lines.push("<gray>Nobody has the Simple Voice Chat mod (2.6) yet.</gray>".to_owned());
+        lines.push(
+            "<gray>Nobody has a voice chat mod (Simple Voice Chat 2.6 or Plasmo Voice 2.x) \
+             yet.</gray>"
+                .to_owned(),
+        );
     }
     for p in s.players.iter().filter(|p| p.has_mod) {
         let state = match (p.connected, p.disabled) {
@@ -63,7 +67,15 @@ fn running(s: &VoiceStatus) -> Vec<String> {
             (true, true) => "<yellow>voice off</yellow>",
             (false, _) => "<red>not connected</red>",
         };
-        let mut line = format!(" <aqua>{}</aqua> {state}", escape(&p.name));
+        let mod_name = if p.plasmo {
+            "Plasmo Voice"
+        } else {
+            "Simple Voice Chat"
+        };
+        let mut line = format!(
+            " <aqua>{}</aqua> {state} <dark_gray>({mod_name})</dark_gray>",
+            escape(&p.name)
+        );
         if let Some(group) = &p.group {
             let _ = write!(
                 line,

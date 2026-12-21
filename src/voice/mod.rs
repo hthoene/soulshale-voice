@@ -1,4 +1,5 @@
-//! The proximity voice chat for clients with the Simple Voice Chat mod.
+//! The proximity voice chat for clients with the Simple Voice Chat mod, and with the Plasmo
+//! Voice mod ([`plasmo`]); both hear each other.
 //!
 //! The protocol is reimplemented from the mod's observable behaviour: the client asks for a
 //! secret over a plugin channel, then sends its microphone's Opus frames over UDP, encrypted
@@ -14,6 +15,7 @@
 mod codec;
 mod crypt;
 mod groups;
+pub mod plasmo;
 mod server;
 pub mod wire;
 
@@ -56,6 +58,10 @@ pub struct VoiceSettings {
     pub keep_alive_ms: u32,
     pub allow_recording: bool,
     pub spectator_interaction: bool,
+    /// Players with the Plasmo Voice mod may join the voice chat.
+    pub plasmo: bool,
+    /// Under which id Plasmo clients keep their settings for this server.
+    pub plasmo_server_id: u128,
 }
 
 /// The mod's number of an Opus mode name (`voip`, `audio`, `restricted-lowdelay`).
@@ -124,6 +130,8 @@ enum Command {
         link: Arc<dyn VoiceLink>,
     },
     Leave(u128),
+    /// The client registered the Plasmo Voice channel.
+    PlasmoRegistered(u128),
     Message {
         uuid: u128,
         channel: String,
@@ -136,8 +144,10 @@ enum Command {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayerStatus {
     pub name: String,
-    /// The client has the mod.
+    /// The client has a voice chat mod.
     pub has_mod: bool,
+    /// The mod is Plasmo Voice (else Simple Voice Chat).
+    pub plasmo: bool,
     /// The voice connection is up.
     pub connected: bool,
     /// The player turned the voice chat off.
@@ -172,6 +182,7 @@ pub struct Voice {
     tx: Sender<Command>,
     shared: Arc<Shared>,
     port: u16,
+    plasmo: bool,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -197,6 +208,7 @@ impl Voice {
         }
         let (tx, rx) = channel();
         let shared = Arc::new(Shared::default());
+        let plasmo = settings.plasmo;
         let server = server::Server::new(socket, settings, hooks, rx, Arc::clone(&shared));
         #[allow(
             clippy::disallowed_methods,
@@ -210,6 +222,7 @@ impl Voice {
             tx,
             shared,
             port,
+            plasmo,
             thread: Some(thread),
         })
     }
@@ -219,9 +232,10 @@ impl Voice {
         self.port
     }
 
-    /// Whether `channel` belongs to the voice chat.
+    /// Whether `channel` belongs to the voice chat (with `minecraft:register`, where clients
+    /// tell the Plasmo Voice channel).
     pub fn is_channel(channel: &str) -> bool {
-        channel.starts_with("voicechat:")
+        channel.starts_with("voicechat:") || channel == plasmo::wire::CHANNEL || channel == REGISTER
     }
 
     /// A player joined the server.
@@ -236,7 +250,17 @@ impl Voice {
 
     /// A plugin message of a player on a voice channel ([`Voice::is_channel`]).
     pub fn message(&self, uuid: u128, channel: &str, data: &[u8]) {
-        if data.len() > 4096 {
+        if channel == REGISTER {
+            if self.plasmo
+                && data
+                    .split(|b| *b == 0)
+                    .any(|c| c == plasmo::wire::CHANNEL.as_bytes())
+            {
+                let _ = self.tx.send(Command::PlasmoRegistered(uuid));
+            }
+            return;
+        }
+        if data.len() > 4096 || (channel == plasmo::wire::CHANNEL && !self.plasmo) {
             return;
         }
         let _ = self.tx.send(Command::Message {
@@ -273,6 +297,9 @@ impl Drop for Voice {
     }
 }
 
+/// The channel clients tell the channels they receive on.
+pub const REGISTER: &str = "minecraft:register";
+
 /// The address to bind: `bind-address` (`*` = all), else `server-ip`, else all.
 pub fn bind_address(bind: &str, server_ip: &str, port: u16) -> Option<SocketAddr> {
     let any = IpAddr::from([0u8; 4]);
@@ -285,7 +312,7 @@ pub fn bind_address(bind: &str, server_ip: &str, port: u16) -> Option<SocketAddr
 }
 
 /// Random bytes from the system's generator; `None` when it fails.
-fn rand_bytes<const N: usize>() -> Option<[u8; N]> {
+pub(crate) fn rand_bytes<const N: usize>() -> Option<[u8; N]> {
     use ring::rand::SecureRandom as _;
     let mut b = [0u8; N];
     ring::rand::SystemRandom::new().fill(&mut b).ok()?;

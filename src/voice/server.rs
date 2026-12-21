@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use super::crypt::{Key, Nonces};
 use super::groups::{Group, Groups};
+use super::plasmo;
 use super::wire::{self, GroupKind, Serverbound, Sound, UdpIn, channel, udp};
 use super::{Command, PlayerStatus, Shared, VoiceBody, VoiceHooks, VoiceLink, VoiceSettings};
 
@@ -23,24 +24,28 @@ const MISSED_KEEP_ALIVES: u32 = 10;
 /// Microphone packets a client may send per second (a frame is 20 ms: 50 per second).
 const MAX_MIC_PER_SECOND: u32 = 120;
 
-/// A player on the server, with or without the mod.
-struct Client {
-    name: String,
-    link: Arc<dyn VoiceLink>,
-    /// The client has the mod and got its secret.
+/// A player on the server, with or without a voice chat mod.
+pub(crate) struct Client {
+    pub(crate) name: String,
+    pub(crate) link: Arc<dyn VoiceLink>,
+    /// The client has the Simple Voice Chat mod and got its secret.
     key: Option<(Key, [u8; 16])>,
+    /// Its Plasmo Voice side.
+    pub(crate) plasmo: plasmo::Player,
     /// The address its datagrams come from, once authenticated.
-    addr: Option<SocketAddr>,
+    pub(crate) addr: Option<SocketAddr>,
     /// The voice connection is up (the connection check passed).
-    connected: bool,
-    disabled: bool,
+    pub(crate) connected: bool,
+    pub(crate) disabled: bool,
     group: Option<u128>,
-    last_seen: Instant,
-    body: Option<VoiceBody>,
+    pub(crate) last_seen: Instant,
+    pub(crate) body: Option<VoiceBody>,
     /// The other players got its state.
     announced: bool,
     /// Microphone packets in the current second.
     mic_window: (Instant, u32),
+    /// Its voice as Plasmo listeners know it.
+    pub(crate) source: Option<plasmo::Source>,
 }
 
 impl Client {
@@ -54,12 +59,18 @@ impl Client {
         }
     }
 
+    /// Whether the client has a voice chat mod (and answered its handshake).
     fn has_mod(&self) -> bool {
+        self.key.is_some() || self.plasmo.session.is_some()
+    }
+
+    /// Whether the client has the Simple Voice Chat mod.
+    fn has_svc(&self) -> bool {
         self.key.is_some()
     }
 
     /// Whether it may send another microphone packet now.
-    fn mic_allowed(&mut self, now: Instant) -> bool {
+    pub(crate) fn mic_allowed(&mut self, now: Instant) -> bool {
         let (start, count) = &mut self.mic_window;
         if now.duration_since(*start) >= Duration::from_secs(1) {
             *start = now;
@@ -71,19 +82,29 @@ impl Client {
 }
 
 /// The voice thread's state.
-pub(super) struct Server {
-    socket: UdpSocket,
+pub(crate) struct Server {
+    pub(crate) socket: UdpSocket,
     settings: VoiceSettings,
-    hooks: Arc<dyn VoiceHooks>,
+    /// What Plasmo clients are told; `None` while Plasmo Voice support is off.
+    pub(crate) plasmo: Option<plasmo::Settings>,
+    pub(crate) hooks: Arc<dyn VoiceHooks>,
     rx: Receiver<Command>,
-    shared: Arc<Shared>,
-    clients: HashMap<u128, Client>,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) clients: HashMap<u128, Client>,
+    /// The Plasmo players by the secret of their session.
+    pub(crate) secrets: HashMap<u128, u128>,
     groups: Groups,
-    nonces: Nonces,
+    pub(crate) nonces: Nonces,
     /// Buffers kept for their capacity.
     recv: Vec<u8>,
     plain: Vec<u8>,
-    out: Vec<u8>,
+    pub(crate) out: Vec<u8>,
+    /// A Plasmo frame decrypted, one encrypted for a listener, the Plasmo listeners of a frame
+    /// and those of them new to its source.
+    pub(crate) audio: Vec<u8>,
+    pub(crate) sealed: Vec<u8>,
+    targets: Vec<u128>,
+    pub(crate) missing: Vec<u128>,
     last_refresh: Instant,
     last_keep_alive: Instant,
 }
@@ -97,18 +118,28 @@ impl Server {
         shared: Arc<Shared>,
     ) -> Server {
         let now = Instant::now();
+        let bound = socket.local_addr().map_or(0, |a| a.port());
+        let plasmo = settings
+            .plasmo
+            .then(|| plasmo::Settings::new(&settings, bound));
         Server {
             socket,
             settings,
+            plasmo,
             hooks,
             rx,
             shared,
             clients: HashMap::new(),
+            secrets: HashMap::new(),
             groups: Groups::default(),
             nonces: Nonces::new(),
             recv: vec![0; 4096],
             plain: Vec::with_capacity(1536),
             out: Vec::with_capacity(1600),
+            audio: Vec::with_capacity(1536),
+            sealed: Vec::with_capacity(1600),
+            targets: Vec::new(),
+            missing: Vec::new(),
             last_refresh: now,
             last_keep_alive: now,
         }
@@ -132,7 +163,7 @@ impl Server {
             let now = Instant::now();
             if now.duration_since(self.last_refresh) >= REFRESH {
                 self.last_refresh = now;
-                self.refresh();
+                self.refresh(now);
             }
             let keep_alive = Duration::from_millis(u64::from(self.settings.keep_alive_ms));
             if now.duration_since(self.last_keep_alive) >= keep_alive {
@@ -151,6 +182,7 @@ impl Server {
                         name,
                         link,
                         key: None,
+                        plasmo: plasmo::Player::new(Instant::now()),
                         addr: None,
                         connected: false,
                         disabled: false,
@@ -159,6 +191,7 @@ impl Server {
                         body: None,
                         announced: false,
                         mic_window: (Instant::now(), 0),
+                        source: None,
                     },
                 );
             }
@@ -170,6 +203,7 @@ impl Server {
                     if c.announced {
                         self.to_modded(|_, _| true, channel::REMOVE_STATE, &wire::uuid(uuid));
                     }
+                    self.plasmo_left(uuid, &c);
                     self.clean_groups();
                     self.publish();
                 }
@@ -179,30 +213,35 @@ impl Server {
                 channel,
                 data,
             } => {
-                if let Some(packet) = Serverbound::decode(&channel, &data) {
+                if channel == plasmo::wire::CHANNEL {
+                    self.plasmo_message(uuid, &data);
+                } else if let Some(packet) = Serverbound::decode(&channel, &data) {
                     self.plugin_message(uuid, packet);
                 }
             }
+            Command::PlasmoRegistered(uuid) => self.plasmo_registered(uuid),
             Command::Stop => {}
         }
     }
 
-    /// Sends `data` on `channel` to the players with the mod that `to(uuid, client)` accepts.
+    /// Sends `data` on `channel` to the players with the Simple Voice Chat mod that
+    /// `to(uuid, client)` accepts.
     fn to_modded(&self, to: impl Fn(u128, &Client) -> bool, channel: &'static str, data: &[u8]) {
         for (id, c) in &self.clients {
-            if c.has_mod() && to(*id, c) {
+            if c.has_svc() && to(*id, c) {
                 c.link.send(channel, data.to_vec());
             }
         }
     }
 
-    /// Tells the players with the mod `uuid`'s state.
-    fn broadcast_state(&mut self, uuid: u128) {
+    /// Tells the players with a mod `uuid`'s state.
+    pub(crate) fn broadcast_state(&mut self, uuid: u128) {
         let Some(c) = self.clients.get(&uuid) else {
             return;
         };
         let state = wire::state(&c.state(uuid));
         self.to_modded(|_, _| true, channel::STATE, &state);
+        self.plasmo_player_update(uuid);
         if let Some(c) = self.clients.get_mut(&uuid) {
             c.announced = true;
         }
@@ -213,7 +252,7 @@ impl Server {
         match packet {
             Serverbound::RequestSecret { version } => self.request_secret(uuid, version),
             Serverbound::UpdateState { disabled } => {
-                if let Some(c) = self.clients.get_mut(&uuid).filter(|c| c.has_mod()) {
+                if let Some(c) = self.clients.get_mut(&uuid).filter(|c| c.has_svc()) {
                     c.disabled = disabled;
                     self.broadcast_state(uuid);
                 }
@@ -223,7 +262,7 @@ impl Server {
                 password,
                 kind,
             } => {
-                if !self.settings.groups || !self.clients.get(&uuid).is_some_and(Client::has_mod) {
+                if !self.settings.groups || !self.clients.get(&uuid).is_some_and(Client::has_svc) {
                     return;
                 }
                 if !wire::valid_group_text(&name)
@@ -245,7 +284,7 @@ impl Server {
                 self.set_group(uuid, Some(id));
             }
             Serverbound::JoinGroup { group, password } => {
-                if !self.settings.groups || !self.clients.get(&uuid).is_some_and(Client::has_mod) {
+                if !self.settings.groups || !self.clients.get(&uuid).is_some_and(Client::has_svc) {
                     return;
                 }
                 let Some(g) = self.groups.get(group) else {
@@ -352,27 +391,34 @@ impl Server {
     }
 
     /// Reads the players' positions; announces new players.
-    fn refresh(&mut self) {
+    fn refresh(&mut self, now: Instant) {
         let mut changed = Vec::new();
+        let mut channels = channel::SERVERBOUND.join("\0");
+        if self.plasmo.is_some() {
+            channels.push('\0');
+            channels.push_str(plasmo::wire::CHANNEL);
+        }
         for (id, c) in &mut self.clients {
             c.body = c.link.body();
             if c.body.is_some() && !c.announced {
                 // In a world now: the client's play connection is set up; tell it the channels
-                // the mod sends on, as servers with the mod's plugin do.
-                let channels = channel::SERVERBOUND.join("\0").into_bytes();
-                c.link.send("minecraft:register", channels);
+                // the mods send on, as servers with the mods' plugins do.
+                c.link
+                    .send("minecraft:register", channels.clone().into_bytes());
                 changed.push(*id);
             }
         }
         for uuid in changed {
             self.broadcast_state(uuid);
         }
+        self.plasmo_refresh(now);
     }
 
     /// Sends the keep-alives and drops the voice connections that stopped answering.
     fn keep_alive(&mut self, now: Instant, interval: Duration) {
         let timeout = interval.saturating_mul(MISSED_KEEP_ALIVES);
         let mut lost = Vec::new();
+        let mut pings = Vec::new();
         let mut plain = std::mem::take(&mut self.plain);
         plain.clear();
         plain.push(udp::KEEP_ALIVE);
@@ -382,13 +428,15 @@ impl Server {
             };
             if now.duration_since(c.last_seen) > timeout {
                 c.addr = None;
-                if c.connected {
+                if c.connected || c.plasmo.session.is_some() {
                     c.connected = false;
                     lost.push(*id);
                 }
                 continue;
             }
-            if let Some((key, _)) = &c.key {
+            if let Some(s) = &c.plasmo.session {
+                pings.push((s.secret, addr));
+            } else if let Some((key, _)) = &c.key {
                 send(
                     &self.socket,
                     &self.shared,
@@ -401,7 +449,11 @@ impl Server {
             }
         }
         self.plain = plain;
+        for (secret, addr) in pings {
+            self.ping(secret, Some(addr));
+        }
         for uuid in lost {
+            self.plasmo_timed_out(uuid);
             soulshale_plugin::info!(
                 "{} lost the voice chat connection",
                 self.clients
@@ -416,8 +468,12 @@ impl Server {
     fn datagram(&mut self, len: usize, from: SocketAddr) {
         self.shared.packets_in.fetch_add(1, Ordering::Relaxed);
         let mut recv = std::mem::take(&mut self.recv);
-        if let Some(d) = recv.get_mut(..len) {
-            self.decrypt(d, from);
+        match recv.get_mut(..len) {
+            Some(d) if d.first() == Some(&wire::MAGIC) => self.decrypt(d, from),
+            Some(d) if self.plasmo.is_some() && d.starts_with(&plasmo::wire::MAGIC) => {
+                self.plasmo_datagram(d, from);
+            }
+            _ => {}
         }
         self.recv = recv;
     }
@@ -477,7 +533,13 @@ impl Server {
                 whispering,
             } => {
                 if c.connected && c.mic_allowed(now) && self.hooks.speak(uuid, whispering) {
-                    self.mic(uuid, data, sequence, whispering);
+                    let s = &self.settings;
+                    let distance = if whispering {
+                        s.whisper_distance
+                    } else {
+                        s.max_distance
+                    };
+                    self.route(uuid, data, sequence, whispering, distance);
                 }
             }
             UdpIn::KeepAlive | UdpIn::Ping | UdpIn::Authenticate { .. } => {}
@@ -503,9 +565,16 @@ impl Server {
         );
     }
 
-    /// Relays a voice frame: to the speaker's group, and unless the group keeps it inside, to
-    /// the players in range.
-    fn mic(&mut self, uuid: u128, data: &[u8], sequence: i64, whispering: bool) {
+    /// Relays a voice frame (Opus) heard up to `distance` blocks: to the speaker's group, and
+    /// unless the group keeps it inside, to the players in range, with either mod.
+    pub(crate) fn route(
+        &mut self,
+        uuid: u128,
+        data: &[u8],
+        sequence: i64,
+        whispering: bool,
+        distance: f64,
+    ) {
         let Some(speaker) = self.clients.get(&uuid) else {
             return;
         };
@@ -528,15 +597,9 @@ impl Server {
                 return;
             }
         }
-        let s = &self.settings;
-        let distance = if whispering {
-            s.whisper_distance
-        } else {
-            s.max_distance
-        };
         plain.clear();
         if body.spectator {
-            if !s.spectator_interaction {
+            if !self.settings.spectator_interaction {
                 self.plain = plain;
                 return;
             }
@@ -560,10 +623,6 @@ impl Server {
         }
         let range_sq = distance * distance;
         let groups = &self.groups;
-        if !self.clients.contains_key(&uuid) {
-            self.plain = plain;
-            return;
-        }
         let hears = |id: u128, r: &Client| {
             id != uuid
                 && r.group
@@ -580,7 +639,19 @@ impl Server {
             &plain,
             hears,
         );
+        let mut targets = std::mem::take(&mut self.targets);
+        targets.clear();
+        if self.plasmo.is_some() {
+            targets.extend(
+                self.clients
+                    .iter()
+                    .filter(|(id, r)| r.plasmo_connected() && !r.disabled && hears(**id, r))
+                    .map(|(id, _)| *id),
+            );
+        }
         self.plain = plain;
+        self.plasmo_fan_out(uuid, data, sequence, distance, &targets);
+        self.targets = targets;
     }
 
     fn fan_out(&mut self, plain: &[u8], to: impl Fn(u128, &Client) -> bool) {
@@ -603,6 +674,7 @@ impl Server {
             .map(|c| PlayerStatus {
                 name: c.name.clone(),
                 has_mod: c.has_mod(),
+                plasmo: c.plasmo.session.is_some(),
                 connected: c.connected,
                 disabled: c.disabled,
                 group: c
@@ -667,7 +739,7 @@ fn to_f32(v: f64) -> f32 {
 }
 
 /// An iterator with a known length.
-struct Exact<I>(I, usize);
+pub(crate) struct Exact<I>(pub(crate) I, pub(crate) usize);
 
 impl<I: Iterator> Iterator for Exact<I> {
     type Item = I::Item;

@@ -106,8 +106,49 @@ fn game_address(server_dir: Option<&Path>) -> (u16, String) {
     (port, ip)
 }
 
-/// Resolves the configuration; `server_dir` is the server folder (`plugins/<id>/../..`).
-pub(crate) fn resolve(config: Config, server_dir: Option<&Path>) -> Resolved {
+/// The id Plasmo clients keep this server's settings under: kept in `plasmo-server-id` of the
+/// plugin's folder, made on the first start.
+fn plasmo_server_id(data_dir: Option<&Path>) -> u128 {
+    let file = data_dir.map(|d| d.join("plasmo-server-id"));
+    let kept = file
+        .as_deref()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|t| u128::from_str_radix(&t.trim().replace('-', ""), 16).ok());
+    if let Some(id) = kept {
+        return id;
+    }
+    let mut b: [u8; 16] = crate::voice::rand_bytes().unwrap_or_default();
+    if let Some(v) = b.get_mut(6) {
+        *v = (*v & 0x0F) | 0x40;
+    }
+    if let Some(v) = b.get_mut(8) {
+        *v = (*v & 0x3F) | 0x80;
+    }
+    let id = u128::from_be_bytes(b);
+    if let Some(f) = file {
+        let h = format!("{id:032x}");
+        let text = format!(
+            "{}-{}-{}-{}-{}\n",
+            &h[..8],
+            &h[8..12],
+            &h[12..16],
+            &h[16..20],
+            &h[20..]
+        );
+        if let Err(e) = std::fs::write(&f, text) {
+            soulshale_plugin::warn!("cannot write {}: {e}", f.display());
+        }
+    }
+    id
+}
+
+/// Resolves the configuration; `server_dir` is the server folder (`plugins/<id>/../..`),
+/// `data_dir` the plugin's folder.
+pub(crate) fn resolve(
+    config: Config,
+    server_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+) -> Resolved {
     let configured = int(config, "port", (-1, 65535), 24454);
     let (game_port, server_ip) = game_address(server_dir);
     let port = u16::try_from(configured).unwrap_or(game_port);
@@ -144,6 +185,16 @@ pub(crate) fn resolve(config: Config, server_dir: Option<&Path>) -> Resolved {
             .unwrap_or(1000),
         allow_recording: switch(config, "allow-recording", true),
         spectator_interaction: switch(config, "spectator-interaction", false),
+        plasmo: switch(config, "plasmo", true),
+        plasmo_server_id: 0,
+    };
+    let settings = VoiceSettings {
+        plasmo_server_id: if settings.plasmo {
+            plasmo_server_id(data_dir)
+        } else {
+            0
+        },
+        ..settings
     };
     Ok(Start {
         settings,

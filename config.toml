@@ -1,4 +1,5 @@
-# Proximity voice chat for players with the Simple Voice Chat mod (docs/voice.md).
+# Proximity voice chat for players with the Simple Voice Chat or Plasmo Voice mod
+# (docs/voice.md).
 # Every setting takes effect after a restart.
 
 # UDP port of the voice chat; -1 = the game port (UDP and TCP may share it). Not the UDP port of
@@ -27,3 +28,6 @@ keep-alive = 1000
 allow-recording = true
 # Spectators are heard by the players around them (else they are silent).
 spectator-interaction = false
+# Players with the Plasmo Voice mod (2.x) may join the voice chat too, on the same port; they
+# and the Simple Voice Chat players hear each other.
+plasmo = true
