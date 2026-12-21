@@ -13,7 +13,9 @@ use super::crypt::{Key, Nonces};
 use super::groups::{Group, Groups};
 use super::plasmo;
 use super::wire::{self, GroupKind, Serverbound, Sound, UdpIn, channel, udp};
-use super::{Command, PlayerStatus, Shared, VoiceBody, VoiceHooks, VoiceLink, VoiceSettings};
+use super::{
+    Command, PlayerStatus, Shared, VoiceBody, VoiceHooks, VoiceLink, VoiceSettings, audio,
+};
 
 /// The longest wait for a datagram before the thread looks at its commands and timers.
 pub(super) const IDLE_WAIT: Duration = Duration::from_millis(20);
@@ -65,7 +67,7 @@ impl Client {
     }
 
     /// Whether the client has the Simple Voice Chat mod.
-    fn has_svc(&self) -> bool {
+    pub(crate) fn has_svc(&self) -> bool {
         self.key.is_some()
     }
 
@@ -84,7 +86,7 @@ impl Client {
 /// The voice thread's state.
 pub(crate) struct Server {
     pub(crate) socket: UdpSocket,
-    settings: VoiceSettings,
+    pub(crate) settings: VoiceSettings,
     /// What Plasmo clients are told; `None` while Plasmo Voice support is off.
     pub(crate) plasmo: Option<plasmo::Settings>,
     pub(crate) hooks: Arc<dyn VoiceHooks>,
@@ -97,7 +99,7 @@ pub(crate) struct Server {
     pub(crate) nonces: Nonces,
     /// Buffers kept for their capacity.
     recv: Vec<u8>,
-    plain: Vec<u8>,
+    pub(crate) plain: Vec<u8>,
     pub(crate) out: Vec<u8>,
     /// A Plasmo frame decrypted, one encrypted for a listener, the Plasmo listeners of a frame
     /// and those of them new to its source.
@@ -107,6 +109,10 @@ pub(crate) struct Server {
     pub(crate) missing: Vec<u128>,
     last_refresh: Instant,
     last_keep_alive: Instant,
+    /// Plugins' audio channels and categories.
+    pub(crate) plugin_audio: audio::Audio,
+    /// The socket's current read timeout.
+    wait: Duration,
 }
 
 impl Server {
@@ -142,6 +148,8 @@ impl Server {
             missing: Vec::new(),
             last_refresh: now,
             last_keep_alive: now,
+            plugin_audio: audio::Audio::default(),
+            wait: IDLE_WAIT,
         }
     }
 
@@ -169,6 +177,13 @@ impl Server {
             if now.duration_since(self.last_keep_alive) >= keep_alive {
                 self.last_keep_alive = now;
                 self.keep_alive(now, keep_alive);
+            }
+            // Queued audio wakes the thread when its next frame is due.
+            let wait = self
+                .audio_due(now)
+                .map_or(IDLE_WAIT, |d| d.clamp(Duration::from_millis(1), IDLE_WAIT));
+            if wait != self.wait && self.socket.set_read_timeout(Some(wait)).is_ok() {
+                self.wait = wait;
             }
         }
     }
@@ -220,6 +235,7 @@ impl Server {
                 }
             }
             Command::PlasmoRegistered(uuid) => self.plasmo_registered(uuid),
+            Command::Audio(command) => self.audio_command(command),
             Command::Stop => {}
         }
     }
@@ -385,6 +401,7 @@ impl Server {
                 allow_recording: s.allow_recording,
             };
             c.link.send(channel::SECRET, wire::secret(&info));
+            self.send_categories(c);
             soulshale_plugin::debug!("Sent the voice chat secret to {}", c.name);
         }
         self.publish();
@@ -586,9 +603,11 @@ impl Server {
         if let Some(g) = group {
             plain.clear();
             Sound::Group {
+                channel: uuid,
                 sender: uuid,
                 data,
                 sequence,
+                category: None,
             }
             .write(&mut plain);
             self.fan_out(&plain, |id, r| id != uuid && r.group == Some(g));
@@ -604,20 +623,24 @@ impl Server {
                 return;
             }
             Sound::Location {
+                channel: uuid,
                 sender: uuid,
                 pos: body.pos,
                 data,
                 sequence,
                 distance: to_f32(distance),
+                category: None,
             }
             .write(&mut plain);
         } else {
             Sound::Player {
+                channel: uuid,
                 sender: uuid,
                 data,
                 sequence,
                 distance: to_f32(distance),
                 whispering,
+                category: None,
             }
             .write(&mut plain);
         }
@@ -654,7 +677,7 @@ impl Server {
         self.targets = targets;
     }
 
-    fn fan_out(&mut self, plain: &[u8], to: impl Fn(u128, &Client) -> bool) {
+    pub(crate) fn fan_out(&mut self, plain: &[u8], to: impl Fn(u128, &Client) -> bool) {
         fan_out(
             &self.socket,
             &self.shared,
@@ -670,8 +693,9 @@ impl Server {
     fn publish(&self) {
         let mut players: Vec<PlayerStatus> = self
             .clients
-            .values()
-            .map(|c| PlayerStatus {
+            .iter()
+            .map(|(id, c)| PlayerStatus {
+                uuid: *id,
                 name: c.name.clone(),
                 has_mod: c.has_mod(),
                 plasmo: c.plasmo.session.is_some(),
@@ -681,6 +705,7 @@ impl Server {
                     .group
                     .and_then(|g| self.groups.get(g))
                     .map(|g| g.name.clone()),
+                group_id: c.group,
             })
             .collect();
         players.sort_by(|a, b| a.name.cmp(&b.name));

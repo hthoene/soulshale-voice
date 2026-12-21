@@ -12,9 +12,11 @@
 //! from what their worlds publish each tick ([`VoiceLink::body`]). No lock is shared with the
 //! game.
 
+pub mod audio;
 mod codec;
 mod crypt;
 mod groups;
+pub mod handles;
 pub mod plasmo;
 mod server;
 pub mod wire;
@@ -137,12 +139,15 @@ enum Command {
         channel: String,
         data: Vec<u8>,
     },
+    /// A plugin's audio.
+    Audio(audio::AudioCommand),
     Stop,
 }
 
 /// One voice player for `/voice status`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayerStatus {
+    pub uuid: u128,
     pub name: String,
     /// The client has a voice chat mod.
     pub has_mod: bool,
@@ -154,6 +159,7 @@ pub struct PlayerStatus {
     pub disabled: bool,
     /// The name of its group.
     pub group: Option<String>,
+    pub group_id: Option<u128>,
 }
 
 /// What the voice thread shows of itself.
@@ -183,6 +189,8 @@ pub struct Voice {
     shared: Arc<Shared>,
     port: u16,
     plasmo: bool,
+    /// Plugins' audio channels and codecs.
+    handles: Mutex<handles::Handles>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -223,6 +231,7 @@ impl Voice {
             shared,
             port,
             plasmo,
+            handles: Mutex::new(handles::Handles::default()),
             thread: Some(thread),
         })
     }
@@ -268,6 +277,17 @@ impl Voice {
             channel: channel.to_owned(),
             data: data.to_vec(),
         });
+    }
+
+    /// The voice chat state of an online player.
+    pub fn player(&self, uuid: u128) -> Option<PlayerStatus> {
+        self.shared
+            .players
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|p| p.uuid == uuid)
+            .cloned()
     }
 
     /// The players and counters.

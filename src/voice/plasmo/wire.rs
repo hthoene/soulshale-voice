@@ -37,6 +37,8 @@ pub mod tcp {
     pub const SOURCE_INFO_REQUEST: u8 = 15;
     pub const SOURCE_INFO: u8 = 16;
     pub const SOURCE_AUDIO_END: u8 = 18;
+    pub const SOURCE_LINE_REGISTER: u8 = 21;
+    pub const SOURCE_LINE_UNREGISTER: u8 = 22;
 }
 
 /// Ids of the datagrams.
@@ -343,8 +345,31 @@ pub fn player_disconnect(player: u128) -> Vec<u8> {
 
 /// A player's voice as a source: its id, state and the player.
 pub fn source_info(source: u128, state: i8, p: &PlayerInfo<'_>) -> Vec<u8> {
+    channel_source_info(source, state, PROXIMITY_LINE, &SourceKind::Player(*p))
+}
+
+/// Where a source is heard.
+#[derive(Clone, Copy, Debug)]
+pub enum SourceKind<'a> {
+    /// At a player.
+    Player(PlayerInfo<'a>),
+    /// At a fixed point.
+    Static([f64; 3]),
+    /// Without position.
+    Direct,
+}
+
+/// A source on the source line `line`: its id, state and place.
+pub fn channel_source_info(source: u128, state: i8, line: u128, kind: &SourceKind<'_>) -> Vec<u8> {
     let mut out = packet(tcp::SOURCE_INFO, 128);
-    write_utf(&mut out, "PLAYER");
+    write_utf(
+        &mut out,
+        match kind {
+            SourceKind::Player(_) => "PLAYER",
+            SourceKind::Static(_) => "STATIC",
+            SourceKind::Direct => "DIRECT",
+        },
+    );
     write_utf(&mut out, ADDON);
     write_uuid(&mut out, source);
     out.push(0);
@@ -352,10 +377,48 @@ pub fn source_info(source: u128, state: i8, p: &PlayerInfo<'_>) -> Vec<u8> {
     out.push(1);
     write_codec(&mut out, "opus", &[]);
     out.push(0);
-    write_uuid(&mut out, PROXIMITY_LINE);
+    write_uuid(&mut out, line);
     out.push(1);
     out.extend_from_slice(&0i32.to_be_bytes());
-    write_player_info(&mut out, p);
+    match kind {
+        SourceKind::Player(p) => write_player_info(&mut out, p),
+        SourceKind::Static(pos) => {
+            // The position, then the direction it faces (none).
+            for c in pos.iter().chain(&[0.0; 3]) {
+                out.extend_from_slice(&c.to_be_bytes());
+            }
+        }
+        // No sender, no position relative to the listener's camera.
+        SourceKind::Direct => out.extend_from_slice(&[0, 0, 1]),
+    }
+    out
+}
+
+/// The id of the source line `name`: Java's `UUID.nameUUIDFromBytes("<name>_line")`.
+pub fn line_id(name: &str) -> u128 {
+    use md5::Digest as _;
+    let mut b: [u8; 16] = md5::Md5::digest(format!("{name}_line").as_bytes()).into();
+    b[6] = (b[6] & 0x0F) | 0x30;
+    b[8] = (b[8] & 0x3F) | 0x80;
+    u128::from_be_bytes(b)
+}
+
+/// A source line players set the volume of: `name` (its id is [`line_id`]), the text shown.
+pub fn source_line_register(name: &str, text: &str) -> Vec<u8> {
+    let mut out = packet(tcp::SOURCE_LINE_REGISTER, 96);
+    write_utf(&mut out, name);
+    write_utf(&mut out, text);
+    write_utf(&mut out, "plasmovoice:textures/icons/speaker.png");
+    out.extend_from_slice(&1.0f64.to_be_bytes());
+    out.extend_from_slice(&10i32.to_be_bytes());
+    out.push(0);
+    out
+}
+
+/// A source line is gone.
+pub fn source_line_unregister(name: &str) -> Vec<u8> {
+    let mut out = packet(tcp::SOURCE_LINE_UNREGISTER, 17);
+    write_uuid(&mut out, line_id(name));
     out
 }
 

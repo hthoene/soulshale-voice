@@ -235,23 +235,29 @@ fn encodings() -> Vec<(&'static str, String)> {
     ];
     let sounds = [
         Sound::Player {
+            channel: PLAYER,
             sender: PLAYER,
             data: &[9, 8, 7],
             sequence: 7,
             distance: 48.0,
             whispering: true,
+            category: None,
         },
         Sound::Group {
+            channel: PLAYER,
             sender: PLAYER,
             data: &[1, 2],
             sequence: -3,
+            category: None,
         },
         Sound::Location {
+            channel: PLAYER,
             sender: PLAYER,
             pos: [1.5, 64.0, -7.25],
             data: &[5],
             sequence: 99,
             distance: 24.0,
+            category: None,
         },
     ];
     for (name, s) in ["udp_sound0", "udp_sound1", "udp_sound2"]
@@ -484,6 +490,115 @@ fn relays_voices_in_range_only() {
     assert_eq!(status.players.len(), 5);
     assert_eq!(status.groups, 1);
     assert!(status.players.iter().all(|p| p.connected));
+}
+
+/// A plugin's locational channel: the category reaches every client, queued PCM frames go out
+/// paced to players in range only, a full queue answers `Limit` and a closed handle `NotFound`.
+#[test]
+fn plays_plugin_audio_in_range() {
+    use super::audio::{Category, ChannelSpec, Kind, MAX_QUEUE};
+    use super::handles::{AudioError, FRAME_SAMPLES};
+    let voice = Voice::start(
+        VoiceSettings {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            announced_port: -1,
+            host: String::new(),
+            max_distance: 48.0,
+            whisper_distance: 24.0,
+            groups: true,
+            codec: 0,
+            mtu: 1024,
+            keep_alive_ms: 1000,
+            allow_recording: true,
+            spectator_interaction: false,
+            plasmo: false,
+            plasmo_server_id: 0,
+        },
+        Arc::new(NoHooks),
+    )
+    .unwrap();
+    let links = [link(0, 0.0), link(0, 30.0), link(0, 100.0)];
+    for (i, l) in links.iter().enumerate() {
+        voice.join(i as u128 + 1, format!("p{i}"), Arc::clone(l) as _);
+    }
+    let clients: Vec<Client> = links
+        .iter()
+        .enumerate()
+        .map(|(i, l)| connect(&voice, i as u128 + 1, l))
+        .collect();
+    std::thread::sleep(Duration::from_millis(120));
+    voice.category(Category {
+        id: "music_discs".into(),
+        name: "Music Discs".into(),
+        description: None,
+        icon: Vec::new(),
+    });
+    for l in &links {
+        let added = sent_on(l, channel::ADD_CATEGORY);
+        assert!(added.starts_with(b"\x0bmusic_discs"));
+    }
+    let id = 0x1234_u128;
+    let handle = voice
+        .audio_open(ChannelSpec {
+            kind: Kind::Locational,
+            id,
+            world: 0,
+            pos: [0.0, 64.0, 0.0],
+            entity: 0,
+            distance: 40.0,
+            whisper: false,
+            category: Some("music_discs".into()),
+        })
+        .unwrap();
+    let pcm: Vec<u8> = (0..FRAME_SAMPLES)
+        .flat_map(|i| ((i16::try_from(i % 96).unwrap() - 48) * 300).to_le_bytes())
+        .collect();
+    for _ in 0..10 {
+        voice.audio_frame(handle, &pcm, true, true).unwrap();
+    }
+    let first = clients[0].receive().unwrap();
+    let start = Instant::now();
+    let mut heard = vec![first];
+    heard.extend(clients[0].drain());
+    assert_eq!(heard.len(), 10);
+    // The other nine follow 20 ms apart, not at once.
+    assert!(start.elapsed() >= Duration::from_millis(160));
+    for p in &heard {
+        assert_eq!(p[0], wire::udp::LOCATION_SOUND);
+        assert_eq!(p[1..17], id.to_be_bytes());
+        assert!(p.ends_with(b"\x0bmusic_discs"), "category flag and id");
+    }
+    assert_eq!(clients[1].drain().len(), 10, "30 blocks away: in range");
+    assert!(clients[2].drain().is_empty(), "100 blocks away");
+    // Opus as is, and no PCM of a wrong size.
+    voice
+        .audio_frame(handle, &[0xF8, 0xFF, 0xFE], false, false)
+        .unwrap();
+    assert_eq!(clients[0].drain().len(), 1);
+    assert_eq!(
+        voice.audio_frame(handle, &pcm[..100], true, false),
+        Err(AudioError::Invalid)
+    );
+    // A minute of queue at most.
+    let mut limited = false;
+    for _ in 0..=MAX_QUEUE {
+        if voice.audio_frame(handle, &[0xF8], false, true) == Err(AudioError::Limit) {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited);
+    voice.audio_close(handle);
+    assert_eq!(
+        voice.audio_frame(handle, &[0xF8], false, false),
+        Err(AudioError::NotFound)
+    );
+    // An encoder and decoder round trip one frame.
+    let enc = voice.codec_open(true, 0).unwrap();
+    let dec = voice.codec_open(false, 0).unwrap();
+    let opus = voice.codec(enc, &pcm).unwrap();
+    assert!(!opus.is_empty() && opus.len() <= wire::MAX_AUDIO);
+    assert_eq!(voice.codec(dec, &opus).unwrap().len(), FRAME_SAMPLES * 2);
 }
 
 /// The voice thread's CPU time (user + system) in clock ticks, from `/proc`.

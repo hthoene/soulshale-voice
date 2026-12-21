@@ -33,6 +33,8 @@ pub mod channel {
     pub const JOINED_GROUP: &str = "voicechat:joined_group";
     pub const ADD_GROUP: &str = "voicechat:add_group";
     pub const REMOVE_GROUP: &str = "voicechat:remove_group";
+    pub const ADD_CATEGORY: &str = "voicechat:add_category";
+    pub const REMOVE_CATEGORY: &str = "voicechat:remove_category";
     /// The channels the server receives, as `minecraft:register` announces them.
     pub const SERVERBOUND: [&str; 5] = [
         REQUEST_SECRET,
@@ -59,6 +61,8 @@ pub mod udp {
 
 /// The whisper bit of a sound packet's flags.
 const FLAG_WHISPER: u8 = 0b01;
+/// The bit of a sound packet's flags that says a category follows.
+const FLAG_CATEGORY: u8 = 0b10;
 
 /// How a group lets voices in and out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,73 +339,99 @@ impl UdpIn<'_> {
     }
 }
 
-/// A sound for the clients, written once and encrypted for each receiver.
+/// A sound for the clients, written once and encrypted for each receiver. `channel` is the
+/// sound's stream (a player's own id for its voice); `category` its volume category.
 #[derive(Clone, Copy, Debug)]
 pub enum Sound<'a> {
-    /// A player's voice, attenuated by the client up to `distance`.
+    /// A player's voice (or a plugin's sound at an entity), attenuated by the client up to
+    /// `distance`.
     Player {
+        channel: u128,
         sender: u128,
         data: &'a [u8],
         sequence: i64,
         distance: f32,
         whispering: bool,
+        category: Option<&'a str>,
     },
-    /// A group member's voice, heard at full volume.
+    /// A group member's voice (or a plugin's sound without position), heard at full volume.
     Group {
+        channel: u128,
         sender: u128,
         data: &'a [u8],
         sequence: i64,
+        category: Option<&'a str>,
     },
-    /// A voice from a fixed point (a spectator's).
+    /// A voice from a fixed point (a spectator's, or a plugin's).
     Location {
+        channel: u128,
         sender: u128,
         pos: [f64; 3],
         data: &'a [u8],
         sequence: i64,
         distance: f32,
+        category: Option<&'a str>,
     },
 }
 
+/// The flags byte of a sound and its category after it.
+fn write_flags(out: &mut Vec<u8>, whispering: bool, category: Option<&str>) {
+    let mut flags = if whispering { FLAG_WHISPER } else { 0 };
+    if category.is_some() {
+        flags |= FLAG_CATEGORY;
+    }
+    out.push(flags);
+    if let Some(c) = category {
+        write_string(out, c);
+    }
+}
+
 impl Sound<'_> {
-    /// Appends the plaintext packet (the channel is the sender).
+    /// Appends the plaintext packet.
     pub fn write(&self, out: &mut Vec<u8>) {
         match *self {
             Sound::Player {
+                channel,
                 sender,
                 data,
                 sequence,
                 distance,
                 whispering,
+                category,
             } => {
                 out.push(udp::PLAYER_SOUND);
-                out.extend_from_slice(&sender.to_be_bytes());
+                out.extend_from_slice(&channel.to_be_bytes());
                 out.extend_from_slice(&sender.to_be_bytes());
                 write_bytes(out, data);
                 out.extend_from_slice(&sequence.to_be_bytes());
                 out.extend_from_slice(&distance.to_be_bytes());
-                out.push(if whispering { FLAG_WHISPER } else { 0 });
+                write_flags(out, whispering, category);
             }
             Sound::Group {
+                channel,
                 sender,
                 data,
                 sequence,
+                category,
             } => {
                 out.push(udp::GROUP_SOUND);
-                out.extend_from_slice(&sender.to_be_bytes());
+                out.extend_from_slice(&channel.to_be_bytes());
                 out.extend_from_slice(&sender.to_be_bytes());
                 write_bytes(out, data);
                 out.extend_from_slice(&sequence.to_be_bytes());
-                out.push(0);
+                write_flags(out, false, category);
             }
             Sound::Location {
+                channel,
                 sender,
                 pos,
                 data,
                 sequence,
                 distance,
+                category,
             } => {
                 out.push(udp::LOCATION_SOUND);
-                out.extend_from_slice(&sender.to_be_bytes());
+                out.extend_from_slice(&channel.to_be_bytes());
                 out.extend_from_slice(&sender.to_be_bytes());
                 for c in pos {
                     out.extend_from_slice(&c.to_be_bytes());
@@ -409,10 +439,63 @@ impl Sound<'_> {
                 write_bytes(out, data);
                 out.extend_from_slice(&sequence.to_be_bytes());
                 out.extend_from_slice(&distance.to_be_bytes());
-                out.push(0);
+                write_flags(out, false, category);
             }
         }
     }
+}
+
+/// A volume category as the clients list it: a slider in their settings.
+#[derive(Clone, Copy, Debug)]
+pub struct CategoryInfo<'a> {
+    /// At most 16 characters.
+    pub id: &'a str,
+    /// At most 16 characters.
+    pub name: &'a str,
+    pub description: Option<&'a str>,
+    /// 16 by 16 ARGB pixels, row by row; empty: none.
+    pub icon: &'a [u32],
+}
+
+/// The first `max` characters of `s`.
+fn chars(s: &str, max: usize) -> &str {
+    s.char_indices().nth(max).map_or(s, |(i, _)| &s[..i])
+}
+
+/// The body of `voicechat:add_category`.
+pub fn add_category(c: &CategoryInfo<'_>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64 + c.icon.len() * 4);
+    write_string(&mut out, chars(c.id, 16));
+    write_string(&mut out, chars(c.name, 16));
+    // No translation keys: the name and description are shown as they are.
+    out.push(0);
+    match c.description {
+        Some(d) => {
+            out.push(1);
+            write_string(&mut out, d);
+        }
+        None => out.push(0),
+    }
+    out.push(0);
+    if c.icon.len() == 256 {
+        out.push(1);
+        // The mod reads the columns one after the other.
+        for x in 0..16 {
+            for y in 0..16 {
+                out.extend_from_slice(&c.icon[y * 16 + x].to_be_bytes());
+            }
+        }
+    } else {
+        out.push(0);
+    }
+    out
+}
+
+/// The body of `voicechat:remove_category`.
+pub fn remove_category(id: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(17);
+    write_string(&mut out, chars(id, 16));
+    out
 }
 
 /// Whether `name` is a group name or password the mod accepts: 1 to 24 characters, no control
