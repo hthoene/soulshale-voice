@@ -14,11 +14,13 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-soulshale-plugin = { git = "https://github.com/hthoene/soulshale", rev = "1f4a9efc40c153bf6ff74182fded982e12a1d900" }
+soulshale-plugin = { git = "https://github.com/hthoene/soulshale", rev = "17fe095eeb010ace74cf3612b3aca661f827c4fd" }
 ring = "0.17"
 aes = { version = "0.8", default-features = false }
 cbc = { version = "0.1", default-features = false, features = ["block-padding"] }
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "getrandom", "pkcs1v15"] }
+opus-rs = "0.1.42"
+md5 = { package = "md-5", version = "0.10", default-features = false }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

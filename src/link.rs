@@ -41,7 +41,7 @@ impl VoiceHooks for Hooks {
 pub(crate) struct Link(pub(crate) Player);
 
 /// The world of a position as one number (players of other worlds never hear each other).
-fn world_key(index: u32, generation: u32) -> u64 {
+pub(crate) fn world_key(index: u32, generation: u32) -> u64 {
     u64::from(index) | (u64::from(generation) << 32)
 }
 

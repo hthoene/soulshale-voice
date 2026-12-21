@@ -20,7 +20,7 @@ impl Client {
     }
 
     /// The player as Plasmo clients list it.
-    fn plasmo_info(&self, uuid: u128) -> wire::PlayerInfo<'_> {
+    pub(crate) fn plasmo_info(&self, uuid: u128) -> wire::PlayerInfo<'_> {
         wire::PlayerInfo {
             player: uuid,
             name: &self.name,
@@ -183,6 +183,7 @@ impl Server {
                 s.informed.retain(|l| *l != uuid);
             }
         }
+        self.audio_forget(uuid);
     }
 
     /// A player left: the Plasmo players forget it.
@@ -280,6 +281,7 @@ impl Server {
             default_distance: settings.max_distance(),
         };
         c.link.send(CHANNEL, wire::config(&config));
+        self.send_lines(c);
         let voice = self.clients.iter().filter(|(_, o)| o.connected);
         let count = voice.clone().count();
         let list = super::super::server::Exact(voice.map(|(id, o)| o.plasmo_info(*id)), count);
@@ -383,6 +385,20 @@ impl Server {
             }
         }
         self.missing = missing;
+        self.plasmo_send_frame(source, SOURCE_STATE, opus, sequence, distance, targets);
+    }
+
+    /// Sends a frame of `source` to the Plasmo listeners in `targets`, each encrypted with its
+    /// key.
+    pub(crate) fn plasmo_send_frame(
+        &mut self,
+        source: u128,
+        state: i8,
+        opus: &[u8],
+        sequence: i64,
+        distance: f64,
+        targets: &[u128],
+    ) {
         let distance = i16::try_from(super::blocks(distance)).unwrap_or(i16::MAX);
         let mut sealed = std::mem::take(&mut self.sealed);
         let time = wire::now_millis();
@@ -402,7 +418,7 @@ impl Server {
                 sequence,
                 data: &sealed,
                 source,
-                state: SOURCE_STATE,
+                state,
                 distance,
             };
             wire::source_audio(&mut self.out, &frame);
@@ -447,7 +463,17 @@ impl Server {
 
     /// A Plasmo client asks for a source's info: given for a speaker in its world.
     fn plasmo_source_request(&mut self, uuid: u128, source: u128) {
-        let Some(r) = self.clients.get(&uuid).filter(|r| r.plasmo_connected()) else {
+        if !self
+            .clients
+            .get(&uuid)
+            .is_some_and(Client::plasmo_connected)
+        {
+            return;
+        }
+        if self.plasmo_channel_request(uuid, source) {
+            return;
+        }
+        let Some(r) = self.clients.get(&uuid) else {
             return;
         };
         let world = r.body.map(|b| b.world);

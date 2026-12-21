@@ -647,3 +647,67 @@ fn plasmo_and_simple_voice_chat_players_hear_each_other() {
             .contains(&("disconnected", 2, false))
     );
 }
+
+/// A plugin's channel reaches Plasmo players as a static source on its category's line.
+#[test]
+fn plasmo_players_hear_plugin_audio() {
+    use crate::voice::audio::{Category, ChannelSpec, Kind};
+    use crate::voice::tests::link;
+    use crate::voice::{NoHooks, Voice, VoiceSettings};
+    use std::sync::Arc;
+    let voice = Voice::start(
+        VoiceSettings {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            announced_port: 0,
+            host: String::new(),
+            max_distance: 48.0,
+            whisper_distance: 24.0,
+            groups: true,
+            codec: 0,
+            mtu: 1024,
+            keep_alive_ms: 1000,
+            allow_recording: true,
+            spectator_interaction: false,
+            plasmo: true,
+            plasmo_server_id: SOURCE,
+        },
+        Arc::new(NoHooks),
+    )
+    .unwrap();
+    let links = [link(0, 10.0), link(0, 100.0)];
+    for (i, l) in links.iter().enumerate() {
+        voice.join(i as u128 + 1, format!("p{i}"), Arc::clone(l) as _);
+    }
+    std::thread::sleep(Duration::from_millis(120));
+    let pia = plasmo_connect(&voice, 1, &links[0]);
+    let far = plasmo_connect(&voice, 2, &links[1]);
+    voice.category(Category {
+        id: "music_discs".into(),
+        name: "Music Discs".into(),
+        description: None,
+        icon: Vec::new(),
+    });
+    let line = plasmo_sent(&links[0], wire::tcp::SOURCE_LINE_REGISTER);
+    assert!(line.windows(11).any(|w| w == b"music_discs"));
+    let id = 0x77_u128;
+    let handle = voice
+        .audio_open(ChannelSpec {
+            kind: Kind::Locational,
+            id,
+            world: 0,
+            pos: [0.0, 64.0, 0.0],
+            entity: 0,
+            distance: 40.0,
+            whisper: false,
+            category: Some("music_discs".into()),
+        })
+        .unwrap();
+    voice.audio_frame(handle, &[9, 8, 7], false, false).unwrap();
+    let heard = pia.heard();
+    assert_eq!(heard.len(), 1);
+    assert_eq!((heard[0].1.as_slice(), heard[0].2), (&[9, 8, 7][..], 40));
+    let info = plasmo_sent(&links[0], wire::tcp::SOURCE_INFO);
+    assert_eq!(info[1..9], *b"\0\x06STATIC");
+    assert!(info.windows(16).any(|w| w == heard[0].0.to_be_bytes()));
+    assert!(far.heard().is_empty(), "90 blocks away");
+}

@@ -7,11 +7,12 @@
 //! compares ([`link`]). Without players that have the mod it handles only joins and leaves.
 
 mod link;
+mod provider;
 mod settings;
 mod status;
 mod voice;
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use soulshale_plugin::prelude::*;
 use soulshale_plugin::{Concurrent, ConcurrentPlugin};
@@ -23,7 +24,7 @@ use crate::voice::{Voice, wire};
 pub(crate) enum State {
     /// Not started (before `enable`, after `disable`).
     Stopped,
-    Running(Voice),
+    Running(Arc<Voice>),
     /// Configured but not running: why.
     Off(String),
 }
@@ -32,7 +33,8 @@ struct VoicePlugin {
     /// The configuration, resolved in `load`; kept for every `enable` (a sleeping server
     /// disables and enables its plugins).
     start: Mutex<Option<settings::Resolved>>,
-    state: Mutex<State>,
+    /// Shared with the audio provider.
+    state: Arc<Mutex<State>>,
 }
 
 impl VoicePlugin {
@@ -90,7 +92,7 @@ impl VoicePlugin {
                                 voice.port()
                             );
                         }
-                        State::Running(voice)
+                        State::Running(Arc::new(voice))
                     }
                     Err(e) => {
                         let why = format!("cannot bind UDP {bind} (port {}): {e}", start.port);
@@ -161,9 +163,18 @@ impl ConcurrentPlugin for VoicePlugin {
                         .executes(|this, _ctx, inv| show_status(this, inv)),
                 ),
         )?;
+        let state = Arc::new(Mutex::new(State::Stopped));
+        let distance = start.as_ref().map_or(48.0, |s| s.settings.max_distance);
+        if let Err(e) = soulshale_plugin::audio::register_provider(
+            soulshale_plugin::services::ServicePriority::Normal,
+            distance,
+            provider::Provider(Arc::clone(&state)),
+        ) {
+            soulshale_plugin::debug!("No audio for other plugins: {e}");
+        }
         Ok(VoicePlugin {
             start: Mutex::new(Some(start)),
-            state: Mutex::new(State::Stopped),
+            state,
         })
     }
 

@@ -53,6 +53,8 @@ no voice chat and spends nothing on it.
   proved the key. At most 120 voice packets per second per player.
 - **Works behind proxies and NAT** with `host` (the address clients send their voice to).
 - **Events for other plugins:** voice connected, disconnected and speaking (cancel to mute).
+- **Audio for other plugins:** locational, entity and static channels with volume categories
+  (`soulshale.audio`), heard by players of both mods; see [Plugin audio](#plugin-audio).
 - **Sleep-safe:** the server may sleep with it loaded while nobody is online.
 
 ## Installation
@@ -122,6 +124,25 @@ port. Their range is the proximity activation with the distances `whisper-distan
 - Plasmo Voice addons (groups, broadcast, ...), stereo and server-side mutes of the Plasmo Voice
   plugin.
 - Plasmo Voice's proxy plugin: behind a proxy, run this plugin on the game servers.
+
+## Plugin audio
+
+This plugin provides `soulshale.audio`: other plugins (native, WASM, or Paper plugins written for
+Simple Voice Chat's API through the Open Bukkit Layer) play audio to voice players, for example
+music from a jukebox. A channel is heard like a player's voice, quieter with distance, by players
+with either mod who did not turn the voice chat off; Plasmo Voice players hear it as a source on
+the line of its category. Queued frames go out one every 20 ms from the voice thread, at most a
+minute per channel. The interface and its limits are described in the server's
+`docs/plugins-providers.md` (section Audio). A minimal Rust plugin:
+
+```rust
+use soulshale_plugin::audio::{self, Channel, ChannelSpec};
+
+let channel = Channel::open(&ChannelSpec::locational(world, [10.5, 64.5, 20.5]))?;
+for frame in pcm.chunks_exact(audio::FRAME_SAMPLES) {
+    channel.queue_pcm(frame)?; // 20 ms of 48 kHz mono 16-bit PCM each
+}
+```
 
 ## Commands
 
