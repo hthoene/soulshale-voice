@@ -1,0 +1,9 @@
+#:schema https://soulshale.org/schemas/soulshale-plugin-1.json
+# What the plugin list on soulshale.org shows (https://soulshale.org/plugin-info).
+format = 1
+name = "Soulshale Voice"
+description = "Proximity voice chat for players with the Simple Voice Chat or Plasmo Voice mod."
+authors = ["Soulshale"]
+category = "chat"
+website = "https://docs.soulshale.org/commands/voice-chat"
+support = "https://discord.soulshale.org"
