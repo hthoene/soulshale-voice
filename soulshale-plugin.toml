@@ -4,6 +4,7 @@ format = 1
 name = "Soulshale Voice"
 description = "Proximity voice chat for players with the Simple Voice Chat or Plasmo Voice mod."
 authors = ["Soulshale"]
+image = "assets/icon.png"
 category = "chat"
 website = "https://docs.soulshale.org/commands/voice-chat"
 support = "https://discord.soulshale.org"
