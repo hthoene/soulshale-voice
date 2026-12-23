@@ -86,5 +86,12 @@ jobs:
           [[ "$PRERELEASE" == true ]] && flags+=(--prerelease) || flags+=(--latest)
           gh release create "$TAG" --target "$COMMIT" "${flags[@]}" \
             --title "${GH_REPO##*/} for Soulshale $TAG" \
-            --notes "Place \`$PACKAGE\` in \`plugins/\`. [Server sources](https://github.com/hthoene/soulshale/commit/$SERVER)." \
+            --notes "**For Soulshale \`$TAG\`.** Players need: the Simple Voice Chat mod 2.6 or the Plasmo Voice mod 2.x. Open UDP port 24454.
+
+          1. Put \`$PACKAGE\` into the \`plugins/\` folder of your server.
+          2. Restart the server.
+
+          It works when \`/voice\` lists your player as connected. [Guide](https://docs.soulshale.org/commands/voice-chat)
+
+          Built from this [server source](https://github.com/hthoene/soulshale/commit/$SERVER). Checksums: \`SHA256SUMS\`." \
             "dist/$PACKAGE" dist/SHA256SUMS dist/SHA256SUMS.sigstore.json
