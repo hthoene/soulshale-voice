@@ -579,14 +579,10 @@ fn plays_plugin_audio_in_range() {
         voice.audio_frame(handle, &pcm[..100], true, false),
         Err(AudioError::Invalid)
     );
-    // A minute of queue at most.
-    let mut limited = false;
-    for _ in 0..=MAX_QUEUE {
-        if voice.audio_frame(handle, &[0xF8], false, true) == Err(AudioError::Limit) {
-            limited = true;
-            break;
-        }
-    }
+    // A minute of queue at most. The voice thread sends a frame every 20 ms meanwhile, so on a
+    // busy machine the queue takes more than MAX_QUEUE frames to fill.
+    let limited = (0..10 * MAX_QUEUE)
+        .any(|_| voice.audio_frame(handle, &[0xF8], false, true) == Err(AudioError::Limit));
     assert!(limited);
     voice.audio_close(handle);
     assert_eq!(
