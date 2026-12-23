@@ -84,7 +84,11 @@ jobs:
         run: |
           flags=()
           [[ "$PRERELEASE" == true ]] && flags+=(--prerelease) || flags+=(--latest)
-          gh release create "$TAG" --target "$COMMIT" "${flags[@]}" \
+          # GitHub refuses this token a release on a commit whose workflow files differ from main's:
+          # then the tag is pushed by hand first, and the release takes its commit.
+          git ls-remote --exit-code "https://github.com/$GH_REPO.git" "refs/tags/$TAG" > /dev/null ||
+            flags+=(--target "$COMMIT")
+          gh release create "$TAG" "${flags[@]}" \
             --title "${GH_REPO##*/} for Soulshale $TAG" \
             --notes "**For Soulshale \`$TAG\`.** Players need: the Simple Voice Chat mod 2.6 or the Plasmo Voice mod 2.x. Open UDP port 24454.
 
