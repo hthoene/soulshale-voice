@@ -41,8 +41,8 @@ fn int(config: Config, key: &str, (min, max): (i64, i64), default: i64) -> i64 {
     };
     match value {
         Ok(v) if (min..=max).contains(&v) => v,
-        Ok(v) => {
-            soulshale_plugin::warn!("{key} = {v} is not within {min} to {max}, using {default}");
+        Ok(_) => {
+            soulshale_plugin::warn!("{key} is not within {min} to {max}, using {default}");
             default
         }
         Err(()) => default,
@@ -57,8 +57,8 @@ fn float(config: Config, key: &str, (min, max): (f64, f64), default: f64) -> f64
     };
     match value {
         Ok(v) if (min..=max).contains(&v) => v,
-        Ok(v) => {
-            soulshale_plugin::warn!("{key} = {v} is not within {min} to {max}, using {default}");
+        Ok(_) => {
+            soulshale_plugin::warn!("{key} is not within {min} to {max}, using {default}");
             default
         }
         Err(()) => default,
@@ -163,11 +163,11 @@ pub(crate) fn resolve(
     }
     let bind_text = text(config, "bind-address", "");
     let Some(bind) = bind_address(&bind_text, &server_ip, port) else {
-        return Err(format!("bind-address {bind_text:?} is no IP address"));
+        return Err("bind-address is no IP address".to_owned());
     };
     let codec_name = text(config, "codec", "voip");
     let codec = codec_id(&codec_name).unwrap_or_else(|| {
-        soulshale_plugin::warn!("codec {codec_name:?} is unknown, using voip");
+        soulshale_plugin::warn!("codec is none the voice chat knows, using voip");
         0
     });
     let host = text(config, "host", "").trim().to_owned();
