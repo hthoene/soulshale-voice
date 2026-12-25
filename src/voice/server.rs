@@ -359,10 +359,12 @@ impl Server {
                 c.name,
                 wire::COMPATIBILITY_VERSION
             );
-            c.link.message(&format!(
-                "Your Simple Voice Chat version is not compatible with this server's voice chat \
-                 (it needs a 2.6 version of the mod; yours speaks network version {version})."
-            ));
+            c.link.refuse(
+                "Your Simple Voice Chat version does not work with this server.",
+                &format!(
+                    "Install a 2.6 version of the mod, yours speaks network version {version}."
+                ),
+            );
             return;
         }
         let secret = if let Some((_, secret)) = &c.key {

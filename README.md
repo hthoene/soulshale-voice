@@ -84,6 +84,8 @@ need and restart the server. An environment variable `SOULSHALE_VOICE__<KEY>` (f
 | `allow-recording` | `true` | Clients may record the voice chat. |
 | `spectator-interaction` | `false` | Spectators are heard by the players around them. |
 | `plasmo` | `true` | Players with the Plasmo Voice mod may join the voice chat too. |
+| `chat.name` | `Voice` | Name in front of the plugin's messages; empty = none. |
+| `chat.accent`, `chat.marks`, `chat.text`, `chat.values`, `chat.errors` | `#e6b04a`, `dark_gray`, `gray`, `white`, `red` | Colours of the messages: a name of the game or `#rrggbb`. |
 
 </details>
 

@@ -101,8 +101,8 @@ pub trait VoiceLink: Send + Sync {
     fn body(&self) -> Option<VoiceBody>;
     /// Sends a plugin message over the player's game connection.
     fn send(&self, channel: &'static str, data: Vec<u8>);
-    /// Shows the player a system message.
-    fn message(&self, text: &str);
+    /// Tells the player what does not work and the way out.
+    fn refuse(&self, refusal: &str, hint: &str);
 }
 
 /// What plugins see of the voice chat. Called on the voice thread; keep it short.

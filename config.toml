@@ -31,3 +31,19 @@ spectator-interaction = false
 # Players with the Plasmo Voice mod (2.x) may join the voice chat too, on the same port; they
 # and the Simple Voice Chat players hear each other.
 plasmo = true
+
+# How the messages of the plugin look in the chat. A colour is a name of the game ("gray",
+# "dark_gray") or "#rrggbb".
+[chat]
+# The name in front of each message; empty = no name.
+name = "Voice"
+# The name.
+accent = "#e6b04a"
+# The marks between the parts of a line.
+marks = "dark_gray"
+# The text.
+text = "gray"
+# Numbers, names and titles.
+values = "white"
+# What went wrong.
+errors = "red"

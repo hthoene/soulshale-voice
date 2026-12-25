@@ -8,6 +8,7 @@ use std::path::Path;
 
 use soulshale_plugin::Config;
 
+use crate::chat::Look;
 use crate::voice::{VoiceSettings, bind_address, codec_id};
 
 /// What the voice chat starts with, or why it stays off.
@@ -28,7 +29,9 @@ pub(crate) struct Start {
 fn env(key: &str) -> Option<String> {
     let name = format!(
         "SOULSHALE_VOICE__{}",
-        key.to_ascii_uppercase().replace('-', "_")
+        key.to_ascii_uppercase()
+            .replace('-', "_")
+            .replace('.', "__")
     );
     std::env::var(name).ok().map(|v| v.trim().to_owned())
 }
@@ -201,4 +204,51 @@ pub(crate) fn resolve(
         port: configured,
         tunnel_without_host,
     })
+}
+
+/// `[chat]`: the name in front of the plugin's messages and their colours.
+pub(crate) fn look(config: Config) -> Look {
+    let d = Look::default();
+    let color = |key: &str, default: String| {
+        let given = text(config, key, &default).to_ascii_lowercase();
+        if is_color(&given) {
+            return given;
+        }
+        soulshale_plugin::warn!("{key} is no colour, using {default}");
+        default
+    };
+    Look {
+        name: text(config, "chat.name", &d.name),
+        accent: color("chat.accent", d.accent),
+        marks: color("chat.marks", d.marks),
+        text: color("chat.text", d.text),
+        values: color("chat.values", d.values),
+        errors: color("chat.errors", d.errors),
+    }
+}
+
+/// A colour name of the game or `#rrggbb`.
+fn is_color(text: &str) -> bool {
+    const NAMES: [&str; 16] = [
+        "black",
+        "dark_blue",
+        "dark_green",
+        "dark_aqua",
+        "dark_red",
+        "dark_purple",
+        "gold",
+        "gray",
+        "dark_gray",
+        "blue",
+        "green",
+        "aqua",
+        "red",
+        "light_purple",
+        "yellow",
+        "white",
+    ];
+    NAMES.contains(&text)
+        || text
+            .strip_prefix('#')
+            .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
