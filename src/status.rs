@@ -1,87 +1,79 @@
 //! `/voice [status]`: whether the voice chat runs, on which port, and who has the mod, who is
 //! connected, muted or in which group.
 
-use std::fmt::Write as _;
-
 use crate::State;
+use crate::chat::Line;
 use crate::voice::VoiceStatus;
 
-/// A text for `MiniMessage` markup: `<` escaped.
-fn escape(text: &str) -> String {
-    text.replace('<', "\\<")
+fn field(name: &str) -> Line {
+    Line::default().text(format!("{name}: "))
 }
 
-fn field(name: &str, value: &str) -> String {
-    format!("<gray>{name}: </gray>{value}")
-}
-
-/// The lines `/voice status` shows (`MiniMessage` markup).
-pub(crate) fn lines(state: &State) -> Vec<String> {
-    let mut lines = vec!["<gold><bold>Voice chat</bold></gold>".to_owned()];
+/// The lines `/voice status` shows.
+pub(crate) fn lines(state: &State) -> Vec<Line> {
+    let mut lines = vec![Line::default().value("Status")];
     match state {
         State::Running(voice) => lines.extend(running(&voice.status())),
         State::Off(why) => {
-            lines.push(field("State", "<red>not running</red>"));
-            lines.push(format!(" <white>{}</white>", escape(why)));
+            lines.push(field("State").error("not running"));
+            lines.push(Line::default().text(why));
         }
-        State::Stopped => lines.push(field("State", "<yellow>off</yellow>")),
+        State::Stopped => lines.push(field("State").value("off")),
     }
     lines
 }
 
 /// The lines of a running voice chat.
-fn running(s: &VoiceStatus) -> Vec<String> {
+fn running(s: &VoiceStatus) -> Vec<Line> {
     let with_mod = s.players.iter().filter(|p| p.has_mod).count();
     let connected = s.players.iter().filter(|p| p.connected).count();
     let mut lines = vec![
-        field("State", &format!("<green>on, UDP port {}</green>", s.port)),
-        field(
-            "Players",
-            &format!(
-                "<white>{connected} connected, {with_mod} with the mod, {} online</white>",
-                s.players.len()
-            ),
-        ),
-        field(
-            "Traffic",
-            &format!(
-                "<white>{} packets in, {} out ({:.1} MB), {} group{}</white>",
-                s.packets_in,
-                s.packets_out,
-                mega(s.bytes_out),
-                s.groups,
-                if s.groups == 1 { "" } else { "s" }
-            ),
-        ),
+        field("State")
+            .value("on")
+            .dot()
+            .text("UDP port ")
+            .value(s.port.to_string()),
+        field("Players")
+            .value(connected.to_string())
+            .text(" connected")
+            .dot()
+            .value(with_mod.to_string())
+            .text(" with the mod")
+            .dot()
+            .value(s.players.len().to_string())
+            .text(" online"),
+        field("Traffic")
+            .value(s.packets_in.to_string())
+            .text(" packets in")
+            .dot()
+            .value(s.packets_out.to_string())
+            .text(" packets out")
+            .dot()
+            .value(format!("{:.1} MB", mega(s.bytes_out)))
+            .text(" sent")
+            .dot()
+            .value(s.groups.to_string())
+            .text(if s.groups == 1 { " group" } else { " groups" }),
     ];
     if with_mod == 0 {
-        lines.push(
-            "<gray>Nobody has a voice chat mod (Simple Voice Chat 2.6 or Plasmo Voice 2.x) \
-             yet.</gray>"
-                .to_owned(),
-        );
+        lines.push(Line::default().text(
+            "Nobody has a voice chat mod yet. Simple Voice Chat 2.6 and Plasmo Voice 2.x work.",
+        ));
     }
     for p in s.players.iter().filter(|p| p.has_mod) {
-        let state = match (p.connected, p.disabled) {
-            (true, false) => "<green>connected</green>",
-            (true, true) => "<yellow>voice off</yellow>",
-            (false, _) => "<red>not connected</red>",
+        let line = Line::default().value(&p.name).dot();
+        let line = match (p.connected, p.disabled) {
+            (true, false) => line.text("connected"),
+            (true, true) => line.text("voice off"),
+            (false, _) => line.error("not connected"),
         };
-        let mod_name = if p.plasmo {
+        let mut line = line.dot().text(if p.plasmo {
             "Plasmo Voice"
         } else {
             "Simple Voice Chat"
-        };
-        let mut line = format!(
-            " <aqua>{}</aqua> {state} <dark_gray>({mod_name})</dark_gray>",
-            escape(&p.name)
-        );
+        });
         if let Some(group) = &p.group {
-            let _ = write!(
-                line,
-                "<dark_gray> | </dark_gray><white>group {}</white>",
-                escape(group)
-            );
+            line = line.dot().text("group ").value(group);
         }
         lines.push(line);
     }

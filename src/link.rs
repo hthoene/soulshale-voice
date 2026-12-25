@@ -7,10 +7,13 @@
 //! `the_voice_plugin_changes_nothing_a_replay_compares`). Keep that test's list in step with the
 //! calls of this crate.
 
+use std::sync::Arc;
+
 use soulshale_plugin::abi::events::event;
 use soulshale_plugin::abi::players::position_flag;
-use soulshale_plugin::{Player, Text, Uuid, raw};
+use soulshale_plugin::{Player, Uuid, raw};
 
+use crate::chat::{Line, Look};
 use crate::voice::{VoiceBody, VoiceHooks, VoiceLink};
 
 /// The voice events for other plugins (`VOICE_CONNECTED`, `VOICE_DISCONNECTED`, `VOICE_SPEAK`),
@@ -38,7 +41,10 @@ impl VoiceHooks for Hooks {
 
 /// A player as the voice thread sees it.
 #[derive(Debug)]
-pub(crate) struct Link(pub(crate) Player);
+pub(crate) struct Link {
+    pub(crate) player: Player,
+    pub(crate) look: Arc<Look>,
+}
 
 /// The world of a position as one number (players of other worlds never hear each other).
 pub(crate) fn world_key(index: u32, generation: u32) -> u64 {
@@ -47,7 +53,7 @@ pub(crate) fn world_key(index: u32, generation: u32) -> u64 {
 
 impl VoiceLink for Link {
     fn body(&self) -> Option<VoiceBody> {
-        let p = self.0.position().ok()?;
+        let p = self.player.position().ok()?;
         Some(VoiceBody {
             world: world_key(p.world.index, p.world.generation),
             pos: [p.eye.x, p.eye.y, p.eye.z],
@@ -56,10 +62,13 @@ impl VoiceLink for Link {
     }
 
     fn send(&self, channel: &'static str, data: Vec<u8>) {
-        let _ = self.0.plugin_message(channel, &data);
+        let _ = self.player.plugin_message(channel, &data);
     }
 
-    fn message(&self, text: &str) {
-        let _ = self.0.send(Text::plain(text));
+    fn refuse(&self, refusal: &str, hint: &str) {
+        let line = Line::default().error(refusal).text(format!(" {hint}"));
+        for text in self.look.answer(&[line]) {
+            let _ = self.player.send(text);
+        }
     }
 }

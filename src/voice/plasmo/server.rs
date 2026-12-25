@@ -123,11 +123,10 @@ impl Server {
                 c.name,
                 wire::MAJOR_VERSION
             );
-            c.link.message(&format!(
-                "Your Plasmo Voice version ({version}) is not compatible with this server's \
-                 voice chat (it needs a {}.x version of the mod).",
-                wire::MAJOR_VERSION
-            ));
+            c.link.refuse(
+                &format!("Your Plasmo Voice version {version} does not work with this server."),
+                &format!("Install a {}.x version of the mod.", wire::MAJOR_VERSION),
+            );
             return;
         }
         if !crypt::valid_public_key(&public_key) {

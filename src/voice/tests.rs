@@ -304,7 +304,7 @@ impl VoiceLink for FakeLink {
     fn send(&self, channel: &'static str, data: Vec<u8>) {
         self.sent.lock().unwrap().push((channel, data));
     }
-    fn message(&self, _text: &str) {}
+    fn refuse(&self, _refusal: &str, _hint: &str) {}
 }
 
 pub(super) fn link(world: u64, x: f64) -> Arc<FakeLink> {

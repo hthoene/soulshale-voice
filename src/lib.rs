@@ -6,6 +6,7 @@
 //! what only clients see (plugin messages, chat lines), so it changes nothing a session replay
 //! compares ([`link`]). Without players that have the mod it handles only joins and leaves.
 
+mod chat;
 mod link;
 mod provider;
 mod settings;
@@ -35,6 +36,8 @@ struct VoicePlugin {
     start: Mutex<Option<settings::Resolved>>,
     /// Shared with the audio provider.
     state: Arc<Mutex<State>>,
+    /// How the messages look.
+    look: Arc<chat::Look>,
 }
 
 impl VoicePlugin {
@@ -53,7 +56,10 @@ impl VoicePlugin {
             voice.join(
                 player.to_u128(),
                 name,
-                std::sync::Arc::new(link::Link(Player::new(player))),
+                Arc::new(link::Link {
+                    player: Player::new(player),
+                    look: Arc::clone(&self.look),
+                }),
             );
         });
     }
@@ -115,8 +121,12 @@ impl VoicePlugin {
 /// Shows the voice chat's status to the sender.
 fn show_status(this: &VoicePlugin, inv: &soulshale_plugin::Invocation<'_>) -> Result<i32> {
     let lines = status::lines(&this.state());
-    for line in &lines {
-        inv.reply(&Text::mini(line))?;
+    let texts = match inv.sender() {
+        soulshale_plugin::Sender::Console => this.look.plain(&lines),
+        _ => this.look.answer(&lines),
+    };
+    for text in &texts {
+        inv.reply(text)?;
     }
     Ok(i32::try_from(lines.len()).unwrap_or(i32::MAX))
 }
@@ -175,6 +185,7 @@ impl ConcurrentPlugin for VoicePlugin {
         Ok(VoicePlugin {
             start: Mutex::new(Some(start)),
             state,
+            look: Arc::new(settings::look(config)),
         })
     }
 
