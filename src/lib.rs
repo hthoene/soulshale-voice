@@ -8,9 +8,11 @@
 
 mod chat;
 mod link;
+mod options;
 mod provider;
 mod settings;
 mod status;
+mod tools;
 mod voice;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -138,7 +140,13 @@ impl ConcurrentPlugin for VoicePlugin {
         let server_dir = data_dir
             .as_deref()
             .and_then(|d| d.parent()?.parent().map(std::path::Path::to_path_buf));
-        let start = settings::resolve(config, server_dir.as_deref(), data_dir.as_deref());
+        let mut options = options::Options::new(config);
+        let start = settings::resolve(
+            config,
+            &mut options,
+            server_dir.as_deref(),
+            data_dir.as_deref(),
+        );
         for channel in wire::channel::SERVERBOUND {
             load.channel(channel)?;
         }
@@ -173,6 +181,10 @@ impl ConcurrentPlugin for VoicePlugin {
                         .executes(|this, _ctx, inv| show_status(this, inv)),
                 ),
         )?;
+        // An older server cannot offer them; the plugin works without.
+        if let Err(e) = tools::offer(load, options) {
+            soulshale_plugin::warn!("No functions for AI agents: {e}");
+        }
         let state = Arc::new(Mutex::new(State::Stopped));
         let distance = start.as_ref().map_or(48.0, |s| s.settings.max_distance);
         if let Err(e) = soulshale_plugin::audio::register_provider(
@@ -203,3 +215,6 @@ impl ConcurrentPlugin for VoicePlugin {
 }
 
 soulshale_plugin::export_plugin!(concurrent VoicePlugin);
+
+#[cfg(test)]
+mod agent;

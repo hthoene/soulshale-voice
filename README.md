@@ -89,6 +89,26 @@ need and restart the server. An environment variable `SOULSHALE_VOICE__<KEY>` (f
 
 </details>
 
+## AI agents
+
+An AI agent can read and change the settings for you. You need a plugin that connects AI agents to your
+server; it finds these functions by itself:
+
+| Function | What | Kind |
+|---|---|---|
+| `get_status` | Whether the voice chat runs and who is connected | reads, locked |
+| `get_settings` | The settings | reads |
+| `change_settings` | Changes settings | changes |
+
+The functions never tell an address or who is in a group with whom. The port and the addresses can only be
+changed in the file.
+
+Changed settings are written to `config.toml` with the limits of the table above and count after a
+restart.
+
+`get_status` and `change_settings` are locked for WebAssembly plugins until you allow them:
+`/wasm grant <plugin> plugins.call.soulshale-voice:tools`. Native and Paper plugins can always call them.
+
 ## For plugin authors
 
 This plugin provides `soulshale.audio`: other plugins (native, WebAssembly, or Java plugins written for

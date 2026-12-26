@@ -30,14 +30,20 @@ fn error(e: AudioError) -> Error {
     }
 }
 
+/// Something a newer plugin interface has and this plugin does not know.
+fn unknown(what: &str) -> Error {
+    Error::new(ErrorCode::Unsupported, format!("unknown {what}"))
+}
+
 /// The spec as the voice thread takes it; `id` replaces an all-zero id.
-fn spec(s: &ChannelSpec, id: u128) -> audio::ChannelSpec {
+fn spec(s: &ChannelSpec, id: u128) -> Result<audio::ChannelSpec> {
     let own = s.id.to_u128();
-    audio::ChannelSpec {
+    Ok(audio::ChannelSpec {
         kind: match s.kind {
             ChannelKind::Locational => audio::Kind::Locational,
             ChannelKind::Entity => audio::Kind::Entity,
             ChannelKind::Static => audio::Kind::Static,
+            _ => return Err(unknown("kind of channel")),
         },
         id: if own == 0 { id } else { own },
         world: crate::link::world_key(s.world.index, s.world.generation),
@@ -46,7 +52,7 @@ fn spec(s: &ChannelSpec, id: u128) -> audio::ChannelSpec {
         distance: f64::from(s.distance),
         whisper: s.whisper,
         category: (!s.category.is_empty()).then(|| s.category.clone()),
-    }
+    })
 }
 
 /// A version 4 UUID from the system's generator.
@@ -77,11 +83,11 @@ impl Provider {
 impl AudioProvider for Provider {
     fn open(&self, s: &ChannelSpec) -> Result<u64> {
         let id = random_id()?;
-        self.voice(|v| v.audio_open(spec(s, id)).map_err(error))
+        self.voice(|v| v.audio_open(spec(s, id)?).map_err(error))
     }
 
     fn update(&self, channel: u64, s: &ChannelSpec) -> Result<()> {
-        self.voice(|v| v.audio_update(channel, spec(s, 0)).map_err(error))
+        self.voice(|v| v.audio_update(channel, spec(s, 0)?).map_err(error))
     }
 
     fn target(&self, channel: u64, player: Uuid, add: bool) -> Result<()> {
@@ -95,6 +101,7 @@ impl AudioProvider for Provider {
         let (data, pcm) = match frame {
             Frame::Opus(d) => (d, false),
             Frame::Pcm(d) => (d, true),
+            _ => return Err(unknown("kind of frame")),
         };
         self.voice(|v| v.audio_frame(channel, data, pcm, queued).map_err(error))
     }
