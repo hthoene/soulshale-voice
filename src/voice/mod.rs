@@ -183,6 +183,18 @@ pub struct VoiceStatus {
     pub bytes_out: u64,
 }
 
+impl VoiceStatus {
+    /// Players with a voice chat mod.
+    pub fn with_mod(&self) -> usize {
+        self.players.iter().filter(|p| p.has_mod).count()
+    }
+
+    /// Players whose voice connection is up.
+    pub fn connected(&self) -> usize {
+        self.players.iter().filter(|p| p.connected).count()
+    }
+}
+
 /// The running voice chat. Dropping it stops the thread.
 pub struct Voice {
     tx: Sender<Command>,

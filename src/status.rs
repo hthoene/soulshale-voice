@@ -25,8 +25,7 @@ pub(crate) fn lines(state: &State) -> Vec<Line> {
 
 /// The lines of a running voice chat.
 fn running(s: &VoiceStatus) -> Vec<Line> {
-    let with_mod = s.players.iter().filter(|p| p.has_mod).count();
-    let connected = s.players.iter().filter(|p| p.connected).count();
+    let (with_mod, connected) = (s.with_mod(), s.connected());
     let mut lines = vec![
         field("State")
             .value("on")

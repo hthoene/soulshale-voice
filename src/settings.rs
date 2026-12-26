@@ -9,6 +9,7 @@ use std::path::Path;
 use soulshale_plugin::Config;
 
 use crate::chat::Look;
+use crate::options::{Options, env};
 use crate::voice::{VoiceSettings, bind_address, codec_id};
 
 /// What the voice chat starts with, or why it stays off.
@@ -25,55 +26,23 @@ pub(crate) struct Start {
     pub(crate) tunnel_without_host: bool,
 }
 
-/// The environment variable of a key (`max-distance`: `SOULSHALE_VOICE__MAX_DISTANCE`).
-fn env(key: &str) -> Option<String> {
-    let name = format!(
-        "SOULSHALE_VOICE__{}",
-        key.to_ascii_uppercase()
-            .replace('-', "_")
-            .replace('.', "__")
-    );
-    std::env::var(name).ok().map(|v| v.trim().to_owned())
-}
+/// The Opus modes `codec` may name.
+const CODECS: [&str; 3] = ["voip", "audio", "restricted-lowdelay"];
 
-/// A whole number of the configuration within `min..=max`, else `default` (with a warning).
-fn int(config: Config, key: &str, (min, max): (i64, i64), default: i64) -> i64 {
-    let value = match env(key) {
-        Some(v) => v.parse().map_err(|_| ()),
-        None => config.int(key).map_err(|_| ()),
+/// `port` (-1 = the game port), else the default (with a warning).
+fn port(config: Config) -> i64 {
+    const DEFAULT: i64 = 24454;
+    let value = match env("port") {
+        Some(v) => v.parse().ok(),
+        None => config.int("port").ok(),
     };
     match value {
-        Ok(v) if (min..=max).contains(&v) => v,
-        Ok(_) => {
-            soulshale_plugin::warn!("{key} is not within {min} to {max}, using {default}");
-            default
+        Some(v) if (-1..=65535).contains(&v) => v,
+        Some(_) => {
+            soulshale_plugin::warn!("port is not within -1 to 65535, using {DEFAULT}");
+            DEFAULT
         }
-        Err(()) => default,
-    }
-}
-
-/// A number of the configuration within `min..=max`, else `default` (with a warning).
-fn float(config: Config, key: &str, (min, max): (f64, f64), default: f64) -> f64 {
-    let value = match env(key) {
-        Some(v) => v.parse().map_err(|_| ()),
-        None => config.float(key).map_err(|_| ()),
-    };
-    match value {
-        Ok(v) if (min..=max).contains(&v) => v,
-        Ok(_) => {
-            soulshale_plugin::warn!("{key} is not within {min} to {max}, using {default}");
-            default
-        }
-        Err(()) => default,
-    }
-}
-
-/// A switch of the configuration, else `default`.
-fn switch(config: Config, key: &str, default: bool) -> bool {
-    match env(key).as_deref() {
-        Some("true") => true,
-        Some("false") => false,
-        _ => config.bool_or(key, default),
+        None => DEFAULT,
     }
 }
 
@@ -146,13 +115,24 @@ fn plasmo_server_id(data_dir: Option<&Path>) -> u128 {
 }
 
 /// Resolves the configuration; `server_dir` is the server folder (`plugins/<id>/../..`),
-/// `data_dir` the plugin's folder.
+/// `data_dir` the plugin's folder. What a tool may change is read through `options`: not the
+/// addresses and the port, which have to fit the network of the server.
 pub(crate) fn resolve(
     config: Config,
+    options: &mut Options,
     server_dir: Option<&Path>,
     data_dir: Option<&Path>,
 ) -> Resolved {
-    let configured = int(config, "port", (-1, 65535), 24454);
+    let max_distance = options.number("max-distance", (1.0, 1000.0), 48.0);
+    let whisper_distance = options.number("whisper-distance", (1.0, 1000.0), 24.0);
+    let groups = options.switch("groups", true);
+    let codec = codec_id(&options.word("codec", &CODECS, "voip")).unwrap_or(0);
+    let mtu = options.whole("mtu", (256, 10_000), 1024);
+    let keep_alive = options.whole("keep-alive", (1000, 10_000), 1000);
+    let allow_recording = options.switch("allow-recording", true);
+    let spectator_interaction = options.switch("spectator-interaction", false);
+    let plasmo = options.switch("plasmo", true);
+    let configured = port(config);
     let (game_port, server_ip) = game_address(server_dir);
     let port = u16::try_from(configured).unwrap_or(game_port);
     let bedrock_port = rule("bedrock.port").parse::<i64>().ok();
@@ -168,27 +148,21 @@ pub(crate) fn resolve(
     let Some(bind) = bind_address(&bind_text, &server_ip, port) else {
         return Err("bind-address is no IP address".to_owned());
     };
-    let codec_name = text(config, "codec", "voip");
-    let codec = codec_id(&codec_name).unwrap_or_else(|| {
-        soulshale_plugin::warn!("codec is none the voice chat knows, using voip");
-        0
-    });
     let host = text(config, "host", "").trim().to_owned();
     let tunnel_without_host = rule("tunnel.enabled") == "true" && host.is_empty();
     let settings = VoiceSettings {
         bind,
         announced_port: if configured < 0 { -1 } else { 0 },
         host,
-        max_distance: float(config, "max-distance", (1.0, 1000.0), 48.0),
-        whisper_distance: float(config, "whisper-distance", (1.0, 1000.0), 24.0),
-        groups: switch(config, "groups", true),
+        max_distance,
+        whisper_distance,
+        groups,
         codec,
-        mtu: i32::try_from(int(config, "mtu", (256, 10_000), 1024)).unwrap_or(1024),
-        keep_alive_ms: u32::try_from(int(config, "keep-alive", (1000, 10_000), 1000))
-            .unwrap_or(1000),
-        allow_recording: switch(config, "allow-recording", true),
-        spectator_interaction: switch(config, "spectator-interaction", false),
-        plasmo: switch(config, "plasmo", true),
+        mtu: i32::try_from(mtu).unwrap_or(1024),
+        keep_alive_ms: u32::try_from(keep_alive).unwrap_or(1000),
+        allow_recording,
+        spectator_interaction,
+        plasmo,
         plasmo_server_id: 0,
     };
     let settings = VoiceSettings {
