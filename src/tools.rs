@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use soulshale_plugin::calls::Data;
-use soulshale_plugin::calls::tools::{Reply, Tool};
+use soulshale_plugin::calls::tools::{Bound, Reply, Tool};
 use soulshale_plugin::prelude::*;
 use soulshale_plugin::{Concurrent, data};
 
@@ -50,6 +50,8 @@ pub(crate) fn offer(load: &mut Load<VoicePlugin, Concurrent>, options: Options) 
                  change. Answers the old and the new values.",
             )
             .undo()
+            // It changes no blocks.
+            .heeds([Bound::Blocks])
             .input(schema),
             move |_this, _ctx, call| options.change(call.caller(), call.data()),
         )
