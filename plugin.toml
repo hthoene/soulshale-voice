@@ -1,7 +1,7 @@
 # The package description the server reads before it loads the library.
 id = "soulshale-voice"
 name = "Voice chat"
-version = "1.0.0"
+version = "1.1.0"
 api = "1.0"
 library = "soulshale_voice"
 threading = "concurrent"
