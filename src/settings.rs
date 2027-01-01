@@ -6,10 +6,8 @@
 
 use std::path::Path;
 
-use soulshale_plugin::Config;
-
 use crate::chat::Look;
-use crate::options::{Options, env};
+use crate::options::Options;
 use crate::voice::{VoiceSettings, bind_address, codec_id};
 
 /// What the voice chat starts with, or why it stays off.
@@ -28,28 +26,6 @@ pub(crate) struct Start {
 
 /// The Opus modes `codec` may name.
 const CODECS: [&str; 3] = ["voip", "audio", "restricted-lowdelay"];
-
-/// `port` (-1 = the game port), else the default (with a warning).
-fn port(config: Config) -> i64 {
-    const DEFAULT: i64 = 24454;
-    let value = match env("port") {
-        Some(v) => v.parse().ok(),
-        None => config.int("port").ok(),
-    };
-    match value {
-        Some(v) if (-1..=65535).contains(&v) => v,
-        Some(_) => {
-            soulshale_plugin::warn!("port is not within -1 to 65535, using {DEFAULT}");
-            DEFAULT
-        }
-        None => DEFAULT,
-    }
-}
-
-/// A text of the configuration, else `default`.
-fn text(config: Config, key: &str, default: &str) -> String {
-    env(key).unwrap_or_else(|| config.string_or(key, default))
-}
 
 /// A `soulshale.toml` rule as TOML text (`""` when it cannot be read).
 fn rule(name: &str) -> String {
@@ -118,7 +94,6 @@ fn plasmo_server_id(data_dir: Option<&Path>) -> u128 {
 /// `data_dir` the plugin's folder. What a tool may change is read through `options`: not the
 /// addresses and the port, which have to fit the network of the server.
 pub(crate) fn resolve(
-    config: Config,
     options: &mut Options,
     server_dir: Option<&Path>,
     data_dir: Option<&Path>,
@@ -132,7 +107,8 @@ pub(crate) fn resolve(
     let allow_recording = options.switch("allow-recording", true);
     let spectator_interaction = options.switch("spectator-interaction", false);
     let plasmo = options.switch("plasmo", true);
-    let configured = port(config);
+    options.end_of_tools();
+    let configured = options.whole("port", (-1, 65535), 24454);
     let (game_port, server_ip) = game_address(server_dir);
     let port = u16::try_from(configured).unwrap_or(game_port);
     let bedrock_port = rule("bedrock.port").parse::<i64>().ok();
@@ -144,11 +120,11 @@ pub(crate) fn resolve(
              second allocation) or move Bedrock (bedrock.port)"
         ));
     }
-    let bind_text = text(config, "bind-address", "");
+    let bind_text = options.text("bind-address", 255, "");
     let Some(bind) = bind_address(&bind_text, &server_ip, port) else {
         return Err("bind-address is no IP address".to_owned());
     };
-    let host = text(config, "host", "").trim().to_owned();
+    let host = options.text("host", 255, "").trim().to_owned();
     let tunnel_without_host = rule("tunnel.enabled") == "true" && host.is_empty();
     let settings = VoiceSettings {
         bind,
@@ -181,48 +157,13 @@ pub(crate) fn resolve(
 }
 
 /// `[chat]`: the name in front of the plugin's messages and their colours.
-pub(crate) fn look(config: Config) -> Look {
-    let d = Look::default();
-    let color = |key: &str, default: String| {
-        let given = text(config, key, &default).to_ascii_lowercase();
-        if is_color(&given) {
-            return given;
-        }
-        soulshale_plugin::warn!("{key} is no colour, using {default}");
-        default
-    };
+pub(crate) fn look(options: &mut Options) -> Look {
     Look {
-        name: text(config, "chat.name", &d.name),
-        accent: color("chat.accent", d.accent),
-        marks: color("chat.marks", d.marks),
-        text: color("chat.text", d.text),
-        values: color("chat.values", d.values),
-        errors: color("chat.errors", d.errors),
+        name: options.text("chat.name", 32, "Voice"),
+        accent: options.color("chat.accent", "#e6b04a"),
+        marks: options.color("chat.marks", "dark_gray"),
+        text: options.color("chat.text", "gray"),
+        values: options.color("chat.values", "white"),
+        errors: options.color("chat.errors", "red"),
     }
-}
-
-/// A colour name of the game or `#rrggbb`.
-fn is_color(text: &str) -> bool {
-    const NAMES: [&str; 16] = [
-        "black",
-        "dark_blue",
-        "dark_green",
-        "dark_aqua",
-        "dark_red",
-        "dark_purple",
-        "gold",
-        "gray",
-        "dark_gray",
-        "blue",
-        "green",
-        "aqua",
-        "red",
-        "light_purple",
-        "yellow",
-        "white",
-    ];
-    NAMES.contains(&text)
-        || text
-            .strip_prefix('#')
-            .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
