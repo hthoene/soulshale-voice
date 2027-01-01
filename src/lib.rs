@@ -9,6 +9,8 @@
 mod chat;
 mod link;
 mod options;
+mod pages;
+mod panel;
 mod provider;
 mod settings;
 mod status;
@@ -21,6 +23,9 @@ use soulshale_plugin::prelude::*;
 use soulshale_plugin::{Concurrent, ConcurrentPlugin};
 
 use crate::voice::{Voice, wire};
+
+/// The `config.toml` of the first start.
+const DEFAULTS: &str = include_str!("../config.toml");
 
 /// Where the voice chat stands.
 #[derive(Debug)]
@@ -135,18 +140,14 @@ fn show_status(this: &VoicePlugin, inv: &soulshale_plugin::Invocation<'_>) -> Re
 
 impl ConcurrentPlugin for VoicePlugin {
     fn load(load: &mut Load<Self, Concurrent>) -> Result<Self> {
-        let config = load.config(include_str!("../config.toml"))?;
+        let config = load.config(DEFAULTS)?;
         let data_dir = soulshale_plugin::data_dir().ok();
         let server_dir = data_dir
             .as_deref()
             .and_then(|d| d.parent()?.parent().map(std::path::Path::to_path_buf));
-        let mut options = options::Options::new(config);
-        let start = settings::resolve(
-            config,
-            &mut options,
-            server_dir.as_deref(),
-            data_dir.as_deref(),
-        );
+        let mut options = options::Options::new(config, DEFAULTS);
+        let start = settings::resolve(&mut options, server_dir.as_deref(), data_dir.as_deref());
+        let look = settings::look(&mut options);
         for channel in wire::channel::SERVERBOUND {
             load.channel(channel)?;
         }
@@ -181,7 +182,11 @@ impl ConcurrentPlugin for VoicePlugin {
                         .executes(|this, _ctx, inv| show_status(this, inv)),
                 ),
         )?;
+        let options = Arc::new(options);
         // An older server cannot offer them; the plugin works without.
+        if let Err(e) = panel::offer(load, &options, &pages::PAGE) {
+            soulshale_plugin::warn!("No page for panels: {e}");
+        }
         if let Err(e) = tools::offer(load, options) {
             soulshale_plugin::warn!("No functions for AI agents: {e}");
         }
@@ -197,7 +202,7 @@ impl ConcurrentPlugin for VoicePlugin {
         Ok(VoicePlugin {
             start: Mutex::new(Some(start)),
             state,
-            look: Arc::new(settings::look(config)),
+            look: Arc::new(look),
         })
     }
 

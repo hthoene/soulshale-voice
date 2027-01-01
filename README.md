@@ -89,6 +89,10 @@ need and restart the server. An environment variable `SOULSHALE_VOICE__<KEY>` (f
 
 </details>
 
+**In the browser:** with a panel such as [SoulPanel](https://github.com/hthoene/SoulPanel) you change the
+settings on a page, with the explanation of each one beside it. The port and the addresses are shown there, but can only be changed in `config.toml`. They are written to `config.toml` and count
+after a restart. Without a panel nothing changes.
+
 ## AI agents
 
 An AI agent can read and change the settings for you. You need a plugin that connects AI agents to your

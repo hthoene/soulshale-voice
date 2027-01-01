@@ -13,10 +13,9 @@ use crate::voice::VoiceStatus;
 use crate::{State, VoicePlugin};
 
 /// Offers them.
-pub(crate) fn offer(load: &mut Load<VoicePlugin, Concurrent>, options: Options) -> Result<()> {
-    let options = Arc::new(options);
+pub(crate) fn offer(load: &mut Load<VoicePlugin, Concurrent>, options: Arc<Options>) -> Result<()> {
     let read = Arc::clone(&options);
-    let schema = options.schema(include_str!("../config.toml"));
+    let schema = options.schema();
     load.offer_tools()
         .guide(
             "The plugin lets players with the Simple Voice Chat or Plasmo Voice mod talk to the \
@@ -53,7 +52,7 @@ pub(crate) fn offer(load: &mut Load<VoicePlugin, Concurrent>, options: Options) 
             // It changes no blocks.
             .heeds([Bound::Blocks])
             .input(schema),
-            move |_this, _ctx, call| options.change(call.caller(), call.data()),
+            move |_this, ctx, call| options.change(ctx, call.caller(), call.data()),
         )
         .later_on(Owner::Background)
         .register()?;

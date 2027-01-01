@@ -24,6 +24,8 @@ md5 = { package = "md-5", version = "0.10", default-features = false }
 
 [dev-dependencies]
 soulshale-plugin-host = { git = "https://github.com/hthoene/soulshale", rev = "94404bcf4ba84fd554df71f837e9e504718a1742" }
+# Plays a panel against the page with the settings. It brings an SDK of its own, only in tests.
+soulkit-api = { git = "https://github.com/hthoene/SoulKit", rev = "3322e26889b2a9fd0c06b5bd0c4a283e78df3459", features = ["testing"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

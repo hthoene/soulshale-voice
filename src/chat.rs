@@ -58,6 +58,7 @@ pub(crate) struct Look {
     pub(crate) errors: String,
 }
 
+#[cfg(test)]
 impl Default for Look {
     fn default() -> Look {
         Look {

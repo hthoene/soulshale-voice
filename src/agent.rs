@@ -1,8 +1,10 @@
-//! The functions for AI agents in a real plugin host, without a server.
+//! The functions for AI agents and the page for a panel in a real plugin host, without a server.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use soulkit_api::panel::testing::Trial;
+use soulkit_api::sdk::calls::Data as KitData;
 use soulshale_plugin::abi::hosting::ChildPlugin;
 use soulshale_plugin::abi::interop::{CallRequest, Interop};
 use soulshale_plugin::abi::{self, Bytes, HostRoot, PluginId, PluginInfo, Status, Str, status};
@@ -147,6 +149,40 @@ fn check_offer(open: &[&str]) {
     assert_eq!(found, open);
 }
 
+/// Plays a panel against the page with the settings, in each version it is offered in: changes,
+/// conflicts, refused values, a file edited by hand and one that cannot be written.
+fn check_page(file: &Path, by_hand: (&str, &str)) {
+    let written = || std::fs::read_to_string(file).expect("the config.toml");
+    let before = written();
+    for version in [(1, 0), (0, 2)] {
+        let api = PluginApi::new(crate::panel::NAME, version);
+        // The test kit brings an SDK of its own.
+        let ask = |function: &str, request: KitData| {
+            let request = Data::decode(&request.encode()?).expect("the same data");
+            let answer = api.call_from_thread(function, request);
+            let answer = answer.expect("an answer").encode().expect("an answer");
+            KitData::decode(&answer)
+        };
+        let has = vec!["describe", "page", "read", "apply", "order"];
+        let tried = Trial::with(has, ask)
+            .by_hand("settings", None, by_hand.0, || {
+                std::fs::write(file, format!("{}\n", by_hand.1)).expect("an edit");
+            })
+            // Nothing can take the place of a folder.
+            .full_disk(|on| {
+                let folder = file.with_extension("toml.new");
+                let _ = if on {
+                    std::fs::create_dir(folder)
+                } else {
+                    std::fs::remove_dir(folder)
+                };
+            })
+            .run();
+        assert_eq!((tried.pages, tried.values), (1, 1));
+        std::fs::write(file, &before).expect("as it was");
+    }
+}
+
 /// Any free port, only of this machine.
 const CONFIG: &str = "port = 0\nbind-address = \"127.0.0.1\"\nmax-distance = 48.0\n";
 const OPEN: [&str; 2] = ["describe", "get_settings"];
@@ -185,6 +221,7 @@ fn an_agent_changes_a_setting_only_with_the_right() {
     let running = call("get_status", data!({}));
     assert_eq!(running.get("running"), Ok(true));
     assert!(!format!("{running:?} {settings:?}").contains("127.0.0.1"));
+    check_page(&file, ("max-distance", "port = 0\nmax-distance = 12.5"));
     host.disable_all(&mut NoWorlds);
     let _ = std::fs::remove_dir_all(file.ancestors().nth(2).expect("the folder"));
 }
