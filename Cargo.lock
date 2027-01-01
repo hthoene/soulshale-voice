@@ -960,7 +960,8 @@ dependencies = [
 [[package]]
 name = "soulkit"
 version = "0.11.0"
-source = "git+https://github.com/hthoene/SoulKit?rev=3322e26889b2a9fd0c06b5bd0c4a283e78df3459#3322e26889b2a9fd0c06b5bd0c4a283e78df3459"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "783032f7cb27c17e61c1f0a8f6c7a533484f732f50d6e5d74a93ad6728d0d5b9"
 dependencies = [
  "serde_json",
 ]
@@ -968,11 +969,12 @@ dependencies = [
 [[package]]
 name = "soulkit-api"
 version = "0.11.0"
-source = "git+https://github.com/hthoene/SoulKit?rev=3322e26889b2a9fd0c06b5bd0c4a283e78df3459#3322e26889b2a9fd0c06b5bd0c4a283e78df3459"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18df7d9a77e0155154f26e1be0bf61ae4fc80e9b97f742f6b21978f048472d83"
 dependencies = [
  "serde_json",
  "soulkit",
- "soulshale-plugin 2.2.0 (git+https://github.com/hthoene/soulshale?rev=bc5943d2cc08b7011ff06ca4d426d3c296a09617)",
+ "soulshale-plugin 2.3.0",
 ]
 
 [[package]]
@@ -982,8 +984,9 @@ source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f83
 
 [[package]]
 name = "soulshale-abi"
-version = "0.1.0-beta.41"
-source = "git+https://github.com/hthoene/soulshale?rev=bc5943d2cc08b7011ff06ca4d426d3c296a09617#bc5943d2cc08b7011ff06ca4d426d3c296a09617"
+version = "0.1.0-beta.42"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42c4cd38408d77aecadc5d804d29d3374918e27201dfe9335c59617d3602f25f"
 
 [[package]]
 name = "soulshale-handover"
@@ -998,12 +1001,13 @@ dependencies = [
 [[package]]
 name = "soulshale-keys"
 version = "1.0.0"
-source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9782031b85cad1378336250352099e74cdff52f3f364ad1a235ecec586ca2939"
 
 [[package]]
 name = "soulshale-keys"
 version = "1.0.0"
-source = "git+https://github.com/hthoene/soulshale?rev=bc5943d2cc08b7011ff06ca4d426d3c296a09617#bc5943d2cc08b7011ff06ca4d426d3c296a09617"
+source = "git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742#94404bcf4ba84fd554df71f837e9e504718a1742"
 
 [[package]]
 name = "soulshale-nbt"
@@ -1042,11 +1046,12 @@ dependencies = [
 
 [[package]]
 name = "soulshale-plugin"
-version = "2.2.0"
-source = "git+https://github.com/hthoene/soulshale?rev=bc5943d2cc08b7011ff06ca4d426d3c296a09617#bc5943d2cc08b7011ff06ca4d426d3c296a09617"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f82d0ba08c785ca0d4eb6d10f8104dcb78913ff4b9aa7ce8cd1865381c878591"
 dependencies = [
- "soulshale-abi 0.1.0-beta.41",
- "soulshale-keys 1.0.0 (git+https://github.com/hthoene/soulshale?rev=bc5943d2cc08b7011ff06ca4d426d3c296a09617)",
+ "soulshale-abi 0.1.0-beta.42",
+ "soulshale-keys 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -1089,7 +1094,7 @@ dependencies = [
  "ring",
  "rsa",
  "soulkit-api",
- "soulshale-plugin 2.2.0 (git+https://github.com/hthoene/soulshale?rev=94404bcf4ba84fd554df71f837e9e504718a1742)",
+ "soulshale-plugin 2.2.0",
  "soulshale-plugin-host",
 ]
 
